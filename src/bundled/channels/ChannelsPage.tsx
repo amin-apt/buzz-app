@@ -1,3 +1,4 @@
+import { registerAskSidePane } from "../../features/solo/ask-side-pane";
 import { viewerMember } from "../../features/relay/membership";
 import { useChannelHistoryFocus } from "./useChannelHistoryFocus";
 import type { Conversation } from "../../features/conversation/service";
@@ -127,6 +128,7 @@ import { ConvertToChannel } from "../../features/solo/ConvertToChannel";
 import { UnreadOptions } from "./UnreadBadge";
 import type { ConversationExtensions } from "../../features/conversation/contracts";
 import { OpenPinnedMessagesContext } from "../../features/messages/use-pins";
+import { confirmedChannel } from "../../features/conversation/ConfirmedChannel";
 import { LinkThreadTabContext } from "../../features/conversation/LinkLabelContext";
 import { placeExactOpening } from "../../features/conversation/exact-opening";
 import { confirmedChannel } from "../../features/conversation/ConfirmedChannel";
@@ -2608,6 +2610,61 @@ function ChannelWorkspace({
     linkThreads.current = secondary.inlineThread;
     linkClaims.current = claimsMessageLinks;
   });
+  const openSideConversation = useCallback(
+    (channelId: string) => {
+      const id = `conversation:${channelId}`;
+      tabState.setTabs((tabs) =>
+        tabs.some((tab) => tab.id === id)
+          ? tabs
+          : [...tabs, { id, kind: "conversation", channelId }],
+      );
+      tabState.select(id);
+    },
+    [tabState.setTabs, tabState.select],
+  );
+  useLayoutEffect(() => {
+    if (
+      !currentId ||
+      current?.id !== currentId ||
+      draft ||
+      composingMessage ||
+      fullscreenMedia
+    )
+      return;
+    const canOpen = (channelId: string) => {
+      const connection = relay.snapshot();
+      return (
+        connection.status === "ready" &&
+        connection.session === queries &&
+        !navigation?.signal.aborted &&
+        currentId !== channelId &&
+        !!confirmedChannel(
+          "conversation",
+          joined.find((item) => item.id === channelId),
+          queries.viewer,
+        )
+      );
+    };
+    return registerAskSidePane(queries, {
+      canOpen,
+      open(channelId) {
+        if (!canOpen(channelId)) return false;
+        openSideConversation(channelId);
+        return true;
+      },
+    });
+  }, [
+    current?.id,
+    currentId,
+    draft,
+    composingMessage,
+    fullscreenMedia,
+    joined,
+    navigation,
+    openSideConversation,
+    queries,
+    relay,
+  ]);
   const openLink = useCallback(
     (
       url: string,
@@ -2680,12 +2737,7 @@ function ChannelWorkspace({
           });
           return true;
         }
-        tabState.setTabs((tabs) =>
-          tabs.some((tab) => tab.id === id)
-            ? tabs
-            : [...tabs, { id, kind: "conversation", channelId: linkedChat.id }],
-        );
-        tabState.select(id);
+        openSideConversation(linkedChat.id);
         return true;
       }
       // A plugin may expose the same document as a page and an addressable
@@ -2812,11 +2864,10 @@ function ChannelWorkspace({
       setSettings,
       // The stable actions, not tabState: every tab change would otherwise
       // recreate openLink and re-render each memoized message row.
-      tabState.setTabs,
-      tabState.select,
       tabState.leaveVisit,
       tabState.openThreadTab,
       panelTrigger,
+      openSideConversation,
     ],
   );
   // An agent's request to show something here opens as a link would.
