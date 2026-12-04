@@ -3342,6 +3342,8 @@ export class AgentsService extends Service implements Agents {
       ownershipChanged: () => {
         this.attend(this.state.running);
         this.control(this.state.running);
+        // An agent this copy has just claimed may move its attention.
+        this.moveAttention(this.state.running);
         this.notify();
         // An agent this copy has just claimed may follow its recommendation.
         for (const identity of this.identities)
