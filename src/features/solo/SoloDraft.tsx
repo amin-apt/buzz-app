@@ -7,7 +7,10 @@ import {
   detailsDraftErrors,
 } from "../relay/channel-details-protocol";
 import { startingChatTitle } from "./chat-title";
-import { ChatNotStarted } from "../relay/channel-writes";
+import {
+  ChatNotStarted,
+  DEFAULT_TEMPORARY_CHANNEL_TTL_SECONDS,
+} from "../relay/channel-writes";
 import { DraftSettings } from "./DraftSettings";
 import {
   readSoloDraftHeader,
@@ -482,7 +485,7 @@ function SoloDraftEditor({
         ? canonicalDetailsName(draftSettings.name) || startingChatTitle(draft)
         : draftSettings.name;
     const ttlSeconds = compact
-      ? undefined
+      ? DEFAULT_TEMPORARY_CHANNEL_TTL_SECONDS
       : draftLifetime(scope, draftSettings);
     const project = selectedProject;
     const canvas = draftCanvas;
