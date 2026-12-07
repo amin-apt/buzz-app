@@ -3104,7 +3104,7 @@ export function SearchResults({
                         },
                       ]
                     : []),
-                  ...(official.channels.length || official.status === "stale"
+                  ...(official.channels.length
                     ? [
                         {
                           label: "Official channels",
@@ -3117,26 +3117,6 @@ export function SearchResults({
                               ...row,
                               key: `official:${row.key}`,
                             })),
-                          ...(official.status === "stale"
-                            ? {
-                                empty: "Official channels couldn’t be loaded.",
-                                notice: (
-                                  <p className="search-peek-note text-body-sm text-subtle">
-                                    <InfoIcon size={14} aria-hidden="true" />
-                                    <span>
-                                      Official channels may be out of date.{" "}
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={official.retry}
-                                      >
-                                        Try again
-                                      </Button>
-                                    </span>
-                                  </p>
-                                ),
-                              }
-                            : {}),
                         },
                       ]
                     : []),
@@ -3439,6 +3419,22 @@ export function SearchResults({
                 onClick={retryFromInput(publicChannels.retry)}
               >
                 Retry channels
+              </Button>
+            </div>
+          )}
+          {official.status === "stale" && (
+            <div>
+              <p>
+                {official.channels.length
+                  ? "Official channels may be out of date."
+                  : "Official channels couldn’t be loaded."}
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={retryFromInput(official.retry)}
+              >
+                Retry Official channels
               </Button>
             </div>
           )}
