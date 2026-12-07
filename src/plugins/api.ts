@@ -124,6 +124,9 @@ export type PluginManifest = Readonly<{
      * and icon a public HTTPS page names in its head, one hop at a time with
      * no cookies. The page itself never comes back. */
     publicPages?: boolean;
+    /** `deviceSettings.set` may change Buzz's own preferences on this
+     * device. Every plugin can read and subscribe to them without it. */
+    deviceSettingWrites?: boolean;
   }>;
 }>;
 // Module evaluation must be pure. apply owns resources through ctx.effect.
@@ -146,6 +149,7 @@ declare module "@deepseek-ai/cordis" {
       agentPromptSections?: readonly string[];
       /** The credential slot ids its manifest declares; native still checks. */
       secretSlots?: readonly string[];
+      deviceSettingWrites?: boolean;
     }>;
   }
 }
