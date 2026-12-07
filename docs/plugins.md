@@ -55,7 +55,8 @@ Some parts change less often than others:
   Home and Settings.
 - **In between:** decisions, and renderers for links and code blocks.
 - **Expect breakage:** the relay session read model, conversation contributions,
-  sidebar sections and rows, the Solo region and backdrops, agent hooks and the
+  sidebar sections and rows, the conversation in view (`conversationFocus`),
+  the Solo region and backdrops, agent hooks and the
   harness kit, artifact storage, the plugin installer, federated identity, the
   browser view, and where pages and panels are placed.
 
@@ -109,6 +110,10 @@ or Reset finished, it says so; check the status rather than trying again.
 Saved values live
 outside every app data folder and profile, under the OS account's home in
 `.buzz-foundation/plugin-vaults/<build>/`, one vault per signed-in identity.
+`.buzz-foundation` may be a link to a folder of your choice, but the folders
+Buzz makes inside it can't be links. Every launch creates the build's folder and
+its lock file, even before anything is saved, so copies of Buzz can't sign out
+while another is running.
 Each value is encrypted with that identity's own key from the OS credential
 store, bound to its profile, plugin, slot and request policy. The plugin, slot,
 profile hash and identity stay readable so management can remove rows without
@@ -127,6 +132,15 @@ any key; that metadata is only checked for shape until a row is decrypted.
   even one using different app storage. A sign-out recorded by an older Buzz
   finishes only in a launch using the same app storage. Until it finishes,
   saved credentials refuse every use in every copy.
+- Each sign-out is also recorded where Buzz builds from before these vaults
+  look, so an older build opened next still finishes it, removing the human key
+  and, for an erase, local data. It can't remove saved credentials, which keep
+  refusing every use until a newer Buzz opens and repeats the sign-out,
+  removing whichever human key is saved by then. For an erase, it also erases
+  local data again, and agent keys if chosen, even data made since the older
+  build finished. If Buzz stops between saving
+  the two records, an older build may not see the sign-out at all. Sign out and
+  erase is unavailable while `.buzz-foundation` is a link.
 - If Buzz can't read a pending sign-out, it doesn't start and removes nothing.
   Open the newest Buzz you've used: an older build can't read a newer build's
   record. If it still won't start, the record is damaged or its folders can't
@@ -141,8 +155,7 @@ any key; that metadata is only checked for shape until a row is decrypted.
   flushes files but can't flush folder entries: after a Windows crash or power
   loss, a new vault's registration, a pending sign-out, its finished record, a
   saved change or a removal may be lost. Buzz then works from what the disk
-  kept, so a key may outlive an erase, or a sign-out may need repeating. Older
-  Buzz builds don't know about these vaults and don't remove them.
+  kept, so a key may outlive an erase, or a sign-out may need repeating.
 
 Being in the same process also means a React error boundary can't contain an
 infinite loop or undo a side effect. If a plugin freezes startup, launch with
