@@ -344,8 +344,7 @@ export function ChannelInventory({
     communityFromScope(scope) ?? undefined,
     membership,
   );
-  const channelAvailable =
-    queries.channelCreation.available && sharedCreation.allowed;
+  const channelAvailable = queries.channelCreation.available;
   const registeredSections = useSyncExternalStore(
     contributedSections?.subscribe ?? noSubscription,
     contributedSections?.snapshot ?? noSidebarSections,
@@ -3272,6 +3271,7 @@ export function ChannelInventory({
           onCreate={createChannel}
           finalFocus={createChannelTrigger}
           session={queries}
+          sharedCreation={sharedCreation}
           agents={agents}
           destinations={preferences.data?.sections ?? []}
           initialGroup={initialGroup}
