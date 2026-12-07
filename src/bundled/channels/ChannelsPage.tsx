@@ -128,7 +128,6 @@ import { ConvertToChannel } from "../../features/solo/ConvertToChannel";
 import { UnreadOptions } from "./UnreadBadge";
 import type { ConversationExtensions } from "../../features/conversation/contracts";
 import { OpenPinnedMessagesContext } from "../../features/messages/use-pins";
-import { confirmedChannel } from "../../features/conversation/ConfirmedChannel";
 import { LinkThreadTabContext } from "../../features/conversation/LinkLabelContext";
 import { placeExactOpening } from "../../features/conversation/exact-opening";
 import { confirmedChannel } from "../../features/conversation/ConfirmedChannel";

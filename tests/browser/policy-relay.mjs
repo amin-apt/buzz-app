@@ -1,3 +1,4 @@
+import { uuidv5 } from "../../src/features/agents/agent-config-artifacts.ts";
 import { expect } from "@playwright/test";
 import { isSidebarPreferencesBatch } from "../../src/features/relay/sidebar-preferences.ts";
 import { verifyEvent } from "nostr-tools";
@@ -519,14 +520,22 @@ export function policyRelay({
           return Response.json([]);
         report.queries.push({ community, filter, at: performance.now() });
         if (filter.kinds?.length === 1 && filter.kinds[0] === 45010) {
+          const channels = filter["#h"];
+          expect(channels.length).toBeGreaterThan(0);
+          expect(channels.length).toBeLessThanOrEqual(100);
+          expect(new Set(channels).size).toBe(channels.length);
           expect(filter).toEqual({
             kinds: [45010],
             artifact: "current",
-            "#h": [expect.any(String)],
-            "#d": [expect.any(String)],
+            "#h": channels,
+            "#d": (
+              await Promise.all(
+                channels.map((channel) => uuidv5(channel, "buzz.solo.pr")),
+              )
+            ).sort(),
             limit: 500,
           });
-          // A newly created fixture chat has no workspace artifacts.
+          // These fixture chats have no linked pull request artifacts.
           return Response.json([]);
         }
         if (filter.kinds?.includes(20001)) {
