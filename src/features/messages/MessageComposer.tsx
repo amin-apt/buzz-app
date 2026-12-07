@@ -407,8 +407,10 @@ export type MessageComposerProps = {
   agentFilter?: ((pubkey: string) => boolean) | undefined;
   /** The surrounding surface provides its own agent picker. */
   promptAccessory?: ReactNode;
-  droppedLink?: { url: string; onHandled(): void } | undefined;
+  droppedLink?: { url: string; label?: string; onHandled(): void } | undefined;
   queryPresentation?: boolean | undefined;
+  /** A compact follow-up field with an inline send control. */
+  compactPresentation?: boolean | undefined;
   externalAudiencePicker?: boolean | undefined;
   onSend?: (id: string) => void;
   /** A plain slash command with no recipients or attachments may be consumed by
@@ -726,6 +728,7 @@ function Composer({
   promptAccessory,
   droppedLink,
   queryPresentation = false,
+  compactPresentation = false,
   externalAudiencePicker = false,
   inviteAgents = false,
   trailingTool,
@@ -2523,9 +2526,15 @@ function Composer({
     !!input.current?.isConnected &&
     !input.current.disabled &&
     !input.current.readOnly;
-  function appendDroppedLink(url: string) {
+  function appendDroppedLink(url: string, label?: string) {
     const text = input.current?.value ?? "";
     const end = text.length;
+    if (label && input.current) {
+      input.current.setSelectionRange(end, end);
+      const result = insertResource({ uri: url, label });
+      if (result !== true) setError(result);
+      return;
+    }
     insert(`${text && !/\s$/.test(text) ? "\n" : ""}${url} `, undefined, {
       start: end,
       end,
@@ -2538,7 +2547,7 @@ function Composer({
   useEffect(() => {
     if (!droppedLink || handledDrop.current === droppedLink) return;
     handledDrop.current = droppedLink;
-    consumeDroppedLink(droppedLink.url);
+    consumeDroppedLink(droppedLink.url, droppedLink.label);
     droppedLink.onHandled();
   }, [droppedLink]);
 
@@ -4619,6 +4628,74 @@ function Composer({
         </footer>
       </>
     );
+  const sendControl = (
+    <IconButton
+      variant={
+        compactPresentation
+          ? "ghost"
+          : draft.trim() ||
+              value.forward ||
+              chatCards?.length ||
+              gifs?.length ||
+              attachments.items.length
+            ? "primary"
+            : "ghost"
+      }
+      size={compactPresentation ? "sm" : "toolbar"}
+      type="submit"
+      onClick={(event) => {
+        if (!event.nativeEvent.isTrusted) return;
+        event.preventDefault();
+        void send(true);
+      }}
+      style={
+        editing.target || compactPresentation ? undefined : accentButtonStyle
+      }
+      aria-label={editing.target ? "Save changes" : "Send message"}
+      aria-describedby={
+        !editing.target && forwarded.disclosure
+          ? forwardDisclosureId
+          : undefined
+      }
+      title={
+        replyHeld
+          ? "Checking where replies go…"
+          : editing.target
+            ? "Save changes"
+            : compacting
+              ? "Wait for compaction to finish, or interrupt it."
+              : untagged
+                ? recipientHint
+                : "Send message"
+      }
+      focusableWhenDisabled={
+        replyHeld || untagged || (!editing.target && compacting) || undefined
+      }
+      disabled={
+        disabled ||
+        replyHeld ||
+        (!editing.target &&
+          stickyPicks &&
+          (pickReadPending || pickReadFailed)) ||
+        untagged ||
+        (!editing.target && compacting) ||
+        (!editing.target && (!!accepted || conflict || sendPending)) ||
+        (!!editing.target && (editing.locked || editDisabled)) ||
+        admitting ||
+        sending ||
+        submission?.disabled ||
+        (!editing.target && forwarded.blocked) ||
+        (!editing.target && attachments.blocked) ||
+        (!draft.trim() &&
+          !value.forward &&
+          !chatCards?.length &&
+          ((!!submission && !submission.allowAttachmentOnly) ||
+            (!attachments.items.length && !gifs?.length)) &&
+          !(editing.target && requestDeletion && session.outbox?.supports(5)))
+      }
+      icon={<ArrowUpIcon size={16} />}
+    />
+  );
   return (
     <SelectedMentionContext.Provider value={selectedRecipients}>
       {context}
@@ -4659,6 +4736,7 @@ function Composer({
           data-message-composer=""
           data-thread={!!threadRootId || undefined}
           data-query-presentation={queryPresentation || undefined}
+          data-compact-presentation={compactPresentation || undefined}
           data-chat-presentation={chatPresentation || undefined}
           data-file-drag={dragging || undefined}
           data-editing={!!editing.target || undefined}
@@ -4831,6 +4909,10 @@ function Composer({
               !!(promptAccessory || (queryPresentation && modelPicker)) ||
               undefined
             }
+            data-leading-prompt-accessory={!!promptAccessory || undefined}
+            data-trailing-prompt-accessory={
+              (queryPresentation && !!modelPicker) || undefined
+            }
           >
             {!editing.target && value.forward && (
               <ComposerForward
@@ -4913,6 +4995,11 @@ function Composer({
                   return replaced;
                 }}
               />
+            )}
+            {promptAccessory && (
+              <div className={styles.composerPromptAccessory}>
+                {promptAccessory}
+              </div>
             )}
             <ComposerLinkMenu
               active={presented}
@@ -5177,10 +5264,17 @@ function Composer({
                 </span>
               )}
             </ComposerLinkMenu>
-            {(promptAccessory || (queryPresentation && modelPicker)) && (
+            {compactPresentation && (
+              <div
+                className={styles.composerCompactSend}
+                hidden={voice.capturing}
+              >
+                {sendControl}
+              </div>
+            )}
+            {queryPresentation && modelPicker && (
               <div className={styles.composerPromptAccessory}>
-                {queryPresentation && modelPicker}
-                {promptAccessory}
+                {modelPicker}
               </div>
             )}
           </div>
@@ -5205,7 +5299,7 @@ function Composer({
             </div>
           )}
           {voice.element}
-          {!queryPresentation && (
+          {!queryPresentation && !compactPresentation && (
             <div className={styles.composerActions} hidden={voice.capturing}>
               <div className={styles.composerToolRow}>
                 {active && (
@@ -5247,76 +5341,7 @@ function Composer({
                   </ComposerFormattingTools>
                 )}
                 {modelPicker}
-                <IconButton
-                  variant={
-                    draft.trim() ||
-                    value.forward ||
-                    chatCards?.length ||
-                    gifs?.length ||
-                    attachments.items.length
-                      ? "primary"
-                      : "ghost"
-                  }
-                  size="toolbar"
-                  type="submit"
-                  onClick={(event) => {
-                    if (!event.nativeEvent.isTrusted) return;
-                    event.preventDefault();
-                    void send(true);
-                  }}
-                  style={editing.target ? undefined : accentButtonStyle}
-                  aria-label={editing.target ? "Save changes" : "Send message"}
-                  aria-describedby={
-                    !editing.target && forwarded.disclosure
-                      ? forwardDisclosureId
-                      : undefined
-                  }
-                  title={
-                    replyHeld
-                      ? "Checking where replies go…"
-                      : editing.target
-                        ? "Save changes"
-                        : compacting
-                          ? "Wait for compaction to finish, or interrupt it."
-                          : untagged
-                            ? recipientHint
-                            : "Send message"
-                  }
-                  focusableWhenDisabled={
-                    replyHeld ||
-                    untagged ||
-                    (!editing.target && compacting) ||
-                    undefined
-                  }
-                  disabled={
-                    disabled ||
-                    replyHeld ||
-                    (!editing.target &&
-                      stickyPicks &&
-                      (pickReadPending || pickReadFailed)) ||
-                    untagged ||
-                    (!editing.target && compacting) ||
-                    (!editing.target &&
-                      (!!accepted || conflict || sendPending)) ||
-                    (!!editing.target && (editing.locked || editDisabled)) ||
-                    admitting ||
-                    sending ||
-                    submission?.disabled ||
-                    (!editing.target && forwarded.blocked) ||
-                    (!editing.target && attachments.blocked) ||
-                    (!draft.trim() &&
-                      !value.forward &&
-                      !chatCards?.length &&
-                      ((!!submission && !submission.allowAttachmentOnly) ||
-                        (!attachments.items.length && !gifs?.length)) &&
-                      !(
-                        editing.target &&
-                        requestDeletion &&
-                        session.outbox?.supports(5)
-                      ))
-                  }
-                  icon={<ArrowUpIcon size={16} />}
-                />
+                {sendControl}
               </div>
             </div>
           )}

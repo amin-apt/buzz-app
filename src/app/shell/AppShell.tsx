@@ -375,11 +375,6 @@ function AppShellContent({
           {navigationControls}
         </div>
         <div ref={searchRef} className="shell-menu-search">
-          <PageSearch
-            pages={pages}
-            onSelect={onSelect}
-            services={searchServices}
-          />
           {canAsk && (
             <AgentAsk
               key={connection.scope}
@@ -388,6 +383,11 @@ function AppShellContent({
               extensions={searchServices.conversation}
             />
           )}
+          <PageSearch
+            pages={pages}
+            onSelect={onSelect}
+            services={searchServices}
+          />
           <FindInPage shortcuts={searchServices?.shortcuts} />
         </div>
         <div

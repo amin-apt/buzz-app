@@ -337,7 +337,7 @@ export function policyRelay({
             );
           else {
             const consistency =
-              newChatCreation && filters[0].consistency === "strong"
+              filters[0].consistency === "strong"
                 ? { consistency: "strong" }
                 : {};
             expect(filters).toEqual([
@@ -518,6 +518,17 @@ export function policyRelay({
         )
           return Response.json([]);
         report.queries.push({ community, filter, at: performance.now() });
+        if (filter.kinds?.length === 1 && filter.kinds[0] === 45010) {
+          expect(filter).toEqual({
+            kinds: [45010],
+            artifact: "current",
+            "#h": [expect.any(String)],
+            "#d": [expect.any(String)],
+            limit: 500,
+          });
+          // A newly created fixture chat has no workspace artifacts.
+          return Response.json([]);
+        }
         if (filter.kinds?.includes(20001)) {
           expect(Object.keys(filter).sort()).toEqual([
             "authors",
