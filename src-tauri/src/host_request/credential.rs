@@ -3,7 +3,11 @@
 //! Its URL must be spelled one way, at an origin, method and directory its
 //! slot declares; the credential's header can't also come from the plugin.
 //! Admission and the vault's read locks belong to the request's own task
-//! until it really ends, whether or not its caller is still waiting. Reading
+//! until the handoff, and the sign-out's fence until it really ends, whether
+//! or not its caller is still waiting. Once handed off, the request carries
+//! copies of the value it read, so Save, Clear, Reset and management may
+//! commit while it waits on the network; its answer is then decided under
+//! the vault's admission again, which none of them commits across. Reading
 //! the key takes a custody worker's place; checking the response is the
 //! request's own blocking step and takes none, so busy key-store work can't
 //! cost an answer that already arrived. The request is handed to the network
@@ -40,6 +44,9 @@ const TOO_LARGE: &str = "Host response is too large; outcome unknown";
 const STALE: &str =
     "Plugins or Buzz changed while the request ran, so its response was discarded; outcome unknown";
 const WORKER: &str = "Credential work stopped unexpectedly; outcome unknown";
+const UNADMITTED: &str =
+    "The credential's custody couldn't be confirmed when the response arrived, so it was \
+     discarded; outcome unknown";
 /// Response fields that are never returned.
 const PRIVATE: &[&str] = &[
     "set-cookie",
@@ -253,9 +260,10 @@ async fn run(
             }
             Ok(client.execute(built))
         })?;
-        Ok::<_, String>((live, pending, target, lease, scrubber))
+        // The header and the scrubber carry their own copies of the value.
+        Ok::<_, String>((live, pending, target, lease.in_flight(), scrubber))
     };
-    let (live, pending, target, lease, scrubber) = issued.await.map_err(unsent)?;
+    let (live, pending, target, in_flight, scrubber) = issued.await.map_err(unsent)?;
     // Issued: from here on, a failure can't say what the server did.
     let raw = tokio::select! {
         received = tokio::time::timeout_at(deadline, receive(pending)) => {
@@ -265,15 +273,24 @@ async fn run(
         () = live.retired() => return Err(STALE.into()),
     };
     let viewer = live.viewer().to_owned();
-    let (live, (checked, current, lease)) = live
-        .complete(move || {
+    let (live, (checked, admission)) = live
+        .complete(move |live| {
             let checked = present(raw, &scrubber);
-            let current = manager.credential_current(&target, &viewer);
-            (checked, current, lease)
+            drop(scrubber);
+            let admission = live.admission().map_err(|_| UNADMITTED.to_owned());
+            let current = admission.and_then(|admission| {
+                manager
+                    .credential_current(&target, &viewer)
+                    .map_err(|_| STALE.to_owned())?;
+                Ok(admission)
+            });
+            (checked, current)
         })
         .await
         .map_err(|_| WORKER.to_owned())?;
-    current.map_err(|_| STALE.to_owned())?;
+    // Held until the answer is chosen: nothing that changes the release
+    // commits between its check and this choice.
+    let admission = admission?;
     live.deliver(&identity, deadline).map_err(|error| {
         if error == LATE_REQUEST {
             TIMED_OUT
@@ -282,7 +299,9 @@ async fn run(
         }
         .to_owned()
     })?;
-    drop((lease, live));
+    #[cfg(test)]
+    live.answer_chosen();
+    drop((admission, in_flight, live));
     checked
 }
 

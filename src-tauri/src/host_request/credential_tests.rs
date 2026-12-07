@@ -3,9 +3,10 @@
 //! HTTPS server that trusts nothing but its test root.
 use super::credential::{self, Consume};
 use super::*;
-use crate::host_secrets::tests::{fixture_for, Fixture, PLUGIN};
+use crate::host_secrets::tests::{fixture_for, Fixture, Hold, PLUGIN};
 use crate::host_secrets::{HostSecrets, Mode};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use buzzodz_plugins::secret_vault::{self, Vault};
 use buzzodz_plugins::Retire;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -196,6 +197,11 @@ fn envelope(calls: &HostCalls) -> Once {
         activation: uuid::Uuid::new_v4().to_string(),
         call_id: uuid::Uuid::new_v4().to_string(),
     }
+}
+/// Another handle on the fixture's vault. Its lock files are separate OS
+/// locks, as another process's would be; it is not another process.
+fn other_vault(f: &Fixture) -> Vault {
+    Vault::open(f.vault.root().clone(), f.keys.clone()).unwrap()
 }
 fn field<'a>(head: &'a str, name: &str) -> Vec<&'a str> {
     head.lines()
@@ -508,8 +514,7 @@ async fn retirement_after_the_handoff_stops_receiving_and_releases_the_locks() {
     // holds its answer throughout.
     let held = server.next().await;
     assert_eq!((f.running(), f.requests()), (0, 1));
-    // Clear retires the request, which stops receiving and gives back the
-    // credential's locks, so Clear goes through.
+    // Clear retires the request, which stops receiving, and goes through.
     clear().await.unwrap();
     let error = running.await.unwrap().unwrap_err();
     assert!(
@@ -534,6 +539,83 @@ async fn retirement_after_the_handoff_stops_receiving_and_releases_the_locks() {
         .unwrap_err()
         .ends_with("outcome unknown"));
     drop((paused, held));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_handed_off_lets_its_credential_change_and_answers_with_what_it_sent() {
+    let mut server = server().await;
+    let f = plugin(&server.origin);
+    let url = format!("{}/v1/items", server.origin);
+    let other = other_vault(&f);
+    let running = start(&f, "main", input(url.clone(), "GET", "api"), None);
+    let request = server.next().await;
+    assert_eq!(
+        field(&request.head, "authorization"),
+        [format!("Bearer {VALUE}")]
+    );
+    // While it waits on the network, its credential can be replaced.
+    tokio::task::block_in_place(|| {
+        other
+            .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"replaced-value")
+            .unwrap()
+    });
+    assert_eq!(f.saved().as_deref(), Some(&b"replaced-value"[..]));
+    let echo = format!(r#"{{"echo":"{VALUE}"}}"#);
+    request.reply.send(json(&echo)).unwrap();
+    let response = running.await.unwrap().unwrap();
+    assert_eq!(response.body, r#"{"echo":"[REDACTED]"}"#);
+    assert_eq!(server.accepted.load(Ordering::SeqCst), 1);
+
+    // Any rewrite of the plugin registry meanwhile, even to the same bytes,
+    // discards the answer.
+    let running = start(&f, "main", input(url, "GET", "api"), None);
+    let request = server.next().await;
+    let registry = f.registry();
+    let copy = registry.with_extension("copy");
+    std::fs::copy(&registry, &copy).unwrap();
+    std::fs::rename(&copy, &registry).unwrap();
+    request.reply.send(json("{}")).unwrap();
+    let error = running.await.unwrap().unwrap_err();
+    assert!(
+        error.contains("changed") && error.ends_with("outcome unknown"),
+        "{error}"
+    );
+    f.idle().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_decided_under_the_vaults_admission() {
+    let mut server = server().await;
+    let f = plugin(&server.origin);
+    let url = format!("{}/v1/items", server.origin);
+    let other = other_vault(&f);
+    let manage = || tokio::task::block_in_place(|| other.root().manage().map(drop));
+    let gate = Hold::answer_chosen(&f);
+    let running = start(&f, "main", input(url.clone(), "GET", "api"), None);
+    let request = server.next().await;
+    // Management can commit while the request waits on the network...
+    manage().unwrap();
+    request.reply.send(json("{}")).unwrap();
+    // ...but not from its release check until its answer is chosen.
+    gate.reached().await;
+    assert_eq!(manage().err(), Some(secret_vault::Error::Busy));
+    gate.release();
+    assert!(running.await.unwrap().is_ok());
+    manage().unwrap();
+
+    // An answer that can't take the admission is discarded, never retried.
+    let running = start(&f, "main", input(url, "GET", "api"), None);
+    let request = server.next().await;
+    let managing = tokio::task::block_in_place(|| other.root().manage()).unwrap();
+    request.reply.send(json("{}")).unwrap();
+    let error = running.await.unwrap().unwrap_err();
+    assert!(
+        error.contains("custody") && error.ends_with("outcome unknown"),
+        "{error}"
+    );
+    drop(managing);
+    assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
+    f.idle().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

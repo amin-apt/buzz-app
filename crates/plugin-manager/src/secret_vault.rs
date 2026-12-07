@@ -1008,7 +1008,8 @@ impl Vault {
     }
     /// As [`Self::read`], keeping the locks it was read under until the result
     /// drops, so no management, Clear, Reset or sign-out can commit while the
-    /// value is in use.
+    /// value is in use. Once a request carrying it is handed off,
+    /// [`Retained::in_flight`] keeps only the sign-out's fence.
     pub fn read_retained(
         &self,
         viewer: &str,
@@ -1035,6 +1036,19 @@ impl Vault {
             _catalog: catalog,
             _owner: owner_lock,
             value,
+        })
+    }
+
+    /// The admission a request's answer is decided under, after the request
+    /// was handed off: refused as a read is while a sign-out is pending or
+    /// after one finished, and held until the caller has checked the release
+    /// still stands and chosen the answer, so no management or sign-out
+    /// commits in between. Save, Clear and Reset share it.
+    pub fn admission(&self) -> Result<Admission> {
+        let (native, catalog) = self.admit()?;
+        Ok(Admission {
+            _native: native,
+            _catalog: catalog,
         })
     }
 
@@ -1460,6 +1474,32 @@ impl Retained {
     fn into_value(self) -> Zeroizing<Vec<u8>> {
         self.value
     }
+    /// For a request handed off with copies of the value: lets go of the
+    /// catalog, the owner's lock and this copy, but moves the lifetime fence
+    /// over without unlocking it, so Save, Clear, Reset and management can
+    /// commit while the request runs and a sign-out still waits for it.
+    pub fn in_flight(self) -> InFlight {
+        let Self {
+            _native: native,
+            _catalog: catalog,
+            _owner: owner,
+            value,
+        } = self;
+        drop((owner, catalog, value));
+        InFlight { _native: native }
+    }
+}
+
+/// The lifetime fence a handed-off request holds until it ends.
+pub struct InFlight {
+    _native: Lock,
+}
+
+/// Shared admission for deciding a handed-off request's answer; see
+/// [`Vault::admission`].
+pub struct Admission {
+    _native: Lock,
+    _catalog: Lock,
 }
 
 struct Lock(File);

@@ -699,6 +699,44 @@ fn a_retained_read_holds_its_locks_until_it_drops() {
     );
     // Reading never creates a key.
     assert!(f.keys.calls().iter().all(|call| call.starts_with("read ")));
+
+    // Once its request is handed off with a copy of the value, only the
+    // sign-out's fence stays held. Another handle's lock files are separate
+    // OS locks, as another process's would be.
+    f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE).unwrap();
+    let read = f.vault.read_retained(A, &ns("p"), PLUGIN, &api()).unwrap();
+    let sent = read.value().to_vec();
+    let in_flight = read.in_flight();
+    let other = f.reopen();
+    other
+        .save(A, &ns("p"), PLUGIN, &api(), b"replaced")
+        .unwrap();
+    assert_eq!(sent, VALUE);
+    assert_eq!(
+        other.read(A, &ns("p"), PLUGIN, &api()).unwrap().as_slice(),
+        b"replaced"
+    );
+    other.clear(A, &ns("p"), PLUGIN, "api").unwrap();
+    drop(f.root.manage().unwrap());
+    assert_eq!(try_lock(&fence, true), Err(Error::Busy));
+    // Its answer is decided under shared admission again: management and the
+    // fence wait for that too, while Save shares it.
+    let admission = f.vault.admission().unwrap();
+    drop(in_flight);
+    assert_eq!(f.root.manage().err(), Some(Error::Busy));
+    assert_eq!(try_lock(&fence, true), Err(Error::Busy));
+    other.save(A, &ns("p"), PLUGIN, &api(), VALUE).unwrap();
+    drop(admission);
+    drop(f.root.manage().unwrap());
+    try_lock(&fence, true).unwrap();
+    fence.unlock().unwrap();
+    // Refused, like a read, once a sign-out is pending.
+    let held = f.root.hold().unwrap();
+    held.unlock().unwrap();
+    assert!(held.try_exclusive());
+    f.root.commit_intent(&intent()).unwrap();
+    held.unlock().unwrap();
+    assert_eq!(f.vault.admission().err(), Some(Error::SigningOut));
 }
 
 #[test]

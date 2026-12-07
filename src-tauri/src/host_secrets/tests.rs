@@ -404,7 +404,7 @@ async fn clear_waits_for_the_requests_it_retires_and_no_others() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unrelated_credential_in_use_leaves_status_but_makes_changes_busy() {
+async fn an_unrelated_credential_read_for_a_request_makes_changes_busy_until_its_handoff() {
     let f = fixture();
     f.vault
         .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"value")
@@ -412,7 +412,7 @@ async fn an_unrelated_credential_in_use_leaves_status_but_makes_changes_busy() {
     f.vault
         .save(&f.viewer, &f.namespace, "example.other", &f.slot, b"other")
         .unwrap();
-    // What another plugin's running request holds until it ends.
+    // What another plugin's running request holds until its handoff.
     let retain = || {
         f.vault
             .read_retained(&f.viewer, &f.namespace, "example.other", &f.slot)
@@ -434,17 +434,20 @@ async fn an_unrelated_credential_in_use_leaves_status_but_makes_changes_busy() {
     let (session, context) = f.form().await;
     assert_eq!(f.submit(&session, &context.token, "new").await, busy);
     assert_eq!(f.saved().as_deref(), Some(&b"value"[..]));
-    // Once that request ends, the same form saves when tried again.
-    drop(lease);
+    // Once that request is handed off, the same form saves when tried again,
+    // while the request still runs.
+    let handed_off = lease.in_flight();
     f.submit(&session, &context.token, "new").await.unwrap();
     assert_eq!(f.saved().as_deref(), Some(&b"new"[..]));
-    // Management is busy the same way, and goes through once it ends.
+    // Management is busy the same way before a handoff, and goes through
+    // after it.
     let lease = retain();
     assert!(f.manager.change("disable", PLUGIN).is_err());
-    drop(lease);
+    let also_handed_off = lease.in_flight();
     clear().await.unwrap();
     assert_eq!(f.saved(), None);
     f.manager.change("disable", PLUGIN).unwrap();
+    drop((handed_off, also_handed_off));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -860,17 +863,27 @@ async fn a_reset_retired_before_it_deletes_deletes_nothing() {
 
 type Answer = tokio::sync::oneshot::Receiver<Result<EntryOutcome, String>>;
 
-/// Holds a worker right after it changed the vault until released.
+/// Holds a blocking step at a test hook until released.
 #[derive(Default)]
-struct AfterCommit {
+pub(crate) struct Hold {
     held: Mutex<(bool, bool)>,
     changed: Condvar,
 }
-impl AfterCommit {
-    fn install(f: &Fixture) -> Arc<Self> {
+type Hook = Mutex<Option<Arc<dyn Fn() + Send + Sync>>>;
+impl Hold {
+    /// Right after a worker changed the vault.
+    fn after_commit(f: &Fixture) -> Arc<Self> {
+        Self::install(&f.secrets.0.after_commit)
+    }
+    /// Once a request's answer is chosen, before its admission is let go.
+    /// It blocks the request's own task, and so one runtime worker.
+    pub(crate) fn answer_chosen(f: &Fixture) -> Arc<Self> {
+        Self::install(&f.secrets.0.answer_chosen)
+    }
+    fn install(hook: &Hook) -> Arc<Self> {
         let gate = Arc::new(Self::default());
         let hold = gate.clone();
-        *f.secrets.0.after_commit.lock().unwrap() = Some(Arc::new(move || {
+        *hook.lock().unwrap() = Some(Arc::new(move || {
             let mut held = hold.held.lock().unwrap();
             held.0 = true;
             hold.changed.notify_all();
@@ -880,14 +893,17 @@ impl AfterCommit {
         }));
         gate
     }
-    async fn reached(&self) {
+    pub(crate) async fn reached(&self) {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while !self.held.lock().unwrap().0 {
-            assert!(tokio::time::Instant::now() < until, "nothing committed");
+            assert!(
+                tokio::time::Instant::now() < until,
+                "the hook wasn't reached"
+            );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-    fn release(&self) {
+    pub(crate) fn release(&self) {
         self.held.lock().unwrap().1 = true;
         self.changed.notify_all();
     }
@@ -1090,7 +1106,7 @@ async fn a_form_answers_its_opener_saved_or_cancelled_once() {
 async fn closing_a_committed_form_waits_for_its_save_and_management_can_still_refuse_it() {
     for retire in [false, true] {
         let f = fixture();
-        let gate = AfterCommit::install(&f);
+        let gate = Hold::after_commit(&f);
         let (session, context, mut answer) = f.request().await;
         let saving = f.submit_task(&session, &context.token, "new");
         gate.reached().await;
@@ -1249,7 +1265,7 @@ async fn every_form_ending_and_late_publication_asks_the_main_view_to_read_again
     // The form is retired after its rename but before the save ends: its
     // answer goes out at once, and the save's real end notices again, after
     // the value is in place.
-    let gate = AfterCommit::install(&f);
+    let gate = Hold::after_commit(&f);
     let saving = f.submit_task(&session, &context.token, "second");
     gate.reached().await;
     f.secrets.page_load();
@@ -1294,7 +1310,7 @@ async fn clear_and_reset_ask_the_main_view_to_read_again_when_they_really_end() 
     };
     // Its caller stops waiting first, so nothing says so yet; its worker
     // says so once it really ends.
-    let gate = AfterCommit::install(&f);
+    let gate = Hold::after_commit(&f);
     assert_eq!(clear().await, Err(LATE.into()));
     gate.reached().await;
     assert_eq!(take(), vec![]);
@@ -1310,7 +1326,7 @@ async fn clear_and_reset_ask_the_main_view_to_read_again_when_they_really_end() 
     f.vault
         .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"old")
         .unwrap();
-    let gate = AfterCommit::install(&f);
+    let gate = Hold::after_commit(&f);
     assert_eq!(
         f.secrets.reset(&f.identity, &f.viewer).await,
         Err(LATE.into())

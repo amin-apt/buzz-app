@@ -22,7 +22,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use buzzodz_plugins::secret_slots::SecretSlot;
-use buzzodz_plugins::secret_vault::{self, Fingerprint, Retained, SlotState, Vault};
+use buzzodz_plugins::secret_vault::{self, Admission, Fingerprint, Retained, SlotState, Vault};
 use buzzodz_plugins::{CredentialTarget, Manager, Retire, Stale};
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -372,6 +372,10 @@ struct Owner {
     /// vault, so tests can hold it there.
     #[cfg(test)]
     after_commit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Runs once a request's answer is chosen, before the admission it was
+    /// chosen under is let go, so tests can hold it there.
+    #[cfg(test)]
+    answer_chosen: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// Holds a custody worker's place until the worker itself returns.
@@ -425,6 +429,8 @@ impl HostSecrets {
             notify: OnceLock::new(),
             #[cfg(test)]
             after_commit: Mutex::new(None),
+            #[cfg(test)]
+            answer_chosen: Mutex::new(None),
         }))
     }
     /// Where status invalidations go: the main window, once the app exists.
@@ -1017,7 +1023,8 @@ impl HostSecrets {
         let (viewer, page) = self.admit(identity)?;
         self.retire(Retire::Plugin(&id));
         // Waits only for the requests just retired. An unrelated one keeps
-        // running, and while it holds its credential this Clear is Busy.
+        // running, and while it reads its credential, until its handoff,
+        // this Clear is Busy.
         self.wait_until(|| Ok(!self.retiring(&id)?)).await;
         let (vault, namespace) = self.vault()?;
         let (owner, identity) = (self.clone(), identity.clone());
@@ -1316,10 +1323,10 @@ impl Live {
     /// [`REQUESTS`] bounds them, and a response never waits on key-store work.
     pub(crate) async fn complete<T: Send + 'static>(
         self,
-        work: impl FnOnce() -> T + Send + 'static,
+        work: impl FnOnce(&Live) -> T + Send + 'static,
     ) -> Result<(Live, T), String> {
         tauri::async_runtime::spawn_blocking(move || {
-            let result = work();
+            let result = work(&self);
             (self, result)
         })
         .await
@@ -1363,6 +1370,18 @@ impl Live {
             Ok(Credential { target, lease })
         })
         .await
+    }
+    /// The vault's admission for deciding the answer to a request already
+    /// handed off; see [`Vault::admission`]. Blocking.
+    pub(crate) fn admission(&self) -> Result<Admission, secret_vault::Error> {
+        self.vault.admission()
+    }
+    #[cfg(test)]
+    pub(crate) fn answer_chosen(&self) {
+        let hook = self.owner.0.answer_chosen.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
     /// The request's handoff: `send` runs under the state gate, only while
     /// this request is unretired, its page and identity current and its

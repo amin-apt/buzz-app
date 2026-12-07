@@ -127,14 +127,18 @@ any key; that metadata is only checked for shape until a row is decrypted.
   absent. Only an explicit reset clears it. Reading never creates a key.
 - Changing a slot's request policy, disabling, uninstalling or recovering a
   plugin removes its saved values before the change applies. Changing only a
-  label keeps them. While a credential is in use, including during its whole
-  request, saving, Clear, Reset and plugin management report that it's busy,
-  even for an unrelated plugin. Settings can still show every status. At most
-  four requests run at once.
+  label keeps them. While a credential is read for a request, until Buzz hands
+  the request to the network, saving, Clear, Reset and plugin management report
+  that it's busy, even for an unrelated plugin. After that the request runs on
+  its own copy of the value, so they can go ahead, and a sign-out waits for the
+  request to end. Settings can still show every status. At most four requests
+  run at once.
 - A plugin change, page reload, sign-out, Clear or Reset before a request is
   handed to the network stops it, and nothing is sent. After that, Buzz stops
-  waiting for the response and discards it, so the credential is free again; the
-  outcome is unknown and nothing is undone.
+  waiting for the response and discards it; the outcome is unknown and nothing
+  is undone. A value saved meanwhile doesn't change a request already sent:
+  echoes of the value it was sent with are still replaced. Any plugin change
+  before its answer is chosen discards that answer too.
 - Sign out removes the departing identity's key and vault on the next launch,
   before the rest of sign-out; other identities are left alone. Sign out and
   erase removes every identity's vault in that build. The sign-out is recorded
