@@ -18301,6 +18301,8 @@ it("attributes accepted work to the exact invocation across sibling tasks, follo
 it.each([
   "before reading startup context",
   "after reading startup context",
+  "after returning unsent startup context",
+  "after retaking returned startup context",
 ] as const)("retries the same mention after a failure %s", async (failure) => {
   const f = await setup({ resumes: true });
   await f.service.create({ type: "example/echo", name: "Echo" });
@@ -18318,10 +18320,19 @@ it.each([
   });
   let finish!: () => void;
   let firstNotes: readonly string[] | undefined;
+  let retakenNotes: readonly string[] | undefined;
   let retryNotes: readonly string[] | undefined;
   f.run.mockImplementationOnce(async ({ agent }) => {
-    if (failure === "after reading startup context")
+    if (failure !== "before reading startup context")
       firstNotes = agent.notes?.(channel);
+    if (
+      firstNotes &&
+      (failure === "after returning unsent startup context" ||
+        failure === "after retaking returned startup context")
+    )
+      agent.restoreNotes?.(channel, firstNotes);
+    if (failure === "after retaking returned startup context")
+      retakenNotes = agent.notes?.(channel);
     throw new Error("Provider unavailable");
   });
   f.run.mockImplementationOnce(
@@ -18357,16 +18368,19 @@ it.each([
     expect(f.run.mock.calls[1]?.[0].trigger).not.toHaveProperty("resumed");
     await vi.waitFor(() =>
       expect(retryNotes).toEqual(
-        failure === "before reading startup context"
+        failure === "before reading startup context" ||
+          failure === "after returning unsent startup context"
           ? ["Context for the first attempt."]
           : [],
       ),
     );
     expect(firstNotes).toEqual(
-      failure === "after reading startup context"
-        ? ["Context for the first attempt."]
-        : undefined,
+      failure === "before reading startup context"
+        ? undefined
+        : ["Context for the first attempt."],
     );
+    if (failure === "after retaking returned startup context")
+      expect(retakenNotes).toEqual(["Context for the first attempt."]);
     expect(f.activity.reader.work()[0]?.state).toBe("working");
     expect(readInterrupted(f.storage)).toEqual({
       [bot]: { [asked.id]: channel },

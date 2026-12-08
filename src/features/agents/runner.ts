@@ -174,23 +174,48 @@ const remember = (ids: Set<string>, id: string) => {
   if (ids.size > DELIVERED_LIMIT)
     ids.delete(ids.values().next().value as string);
 };
+type TurnNote = { text: string; startup?: symbol };
+type StartupContext = { taken?: symbol };
+
 /** `handle` for one turn whose own `notes` come first, whatever
  * conversation its harness asks for, and come back to it, not to that
  * conversation, when the harness puts them back. */
 function withNotes(
   handle: AgentHandle,
   notes: readonly string[],
-  takeContext?: (channel: string, replyRoot?: string) => string | undefined,
+  startup?: {
+    state: StartupContext;
+    read(
+      channel: string,
+      replyRoot?: string,
+      restored?: string,
+    ): string | undefined;
+  },
 ) {
   // A plugin's note cannot pose as the turn's event or steer section.
-  let pending = notes.map(unframed);
-  let taken: string[] = [];
+  let pending: TurnNote[] = notes.map((text) => ({ text: unframed(text) }));
+  const taken: TurnNote[] = [];
+  let restoredContext: string | undefined;
   const take = (channelId: string, root?: string, replyRoot?: string) => {
-    const context = takeContext?.(channelId, replyRoot);
-    const own = context ? [...pending, unframed(context)] : pending;
+    const own = pending;
     pending = [];
-    taken = [...taken, ...own];
-    return [...own, ...(handle.notes?.(channelId, root) ?? [])];
+    if (startup && !startup.state.taken) {
+      const context = startup.read(channelId, replyRoot, restoredContext);
+      if (context) {
+        const token = Symbol();
+        startup.state.taken = token;
+        own.push({
+          text: restoredContext ?? unframed(context),
+          startup: token,
+        });
+        restoredContext = undefined;
+      }
+    }
+    taken.push(...own);
+    return [
+      ...own.map(({ text }) => text),
+      ...(handle.notes?.(channelId, root) ?? []),
+    ];
   };
   return Object.freeze({
     ...handle,
@@ -202,13 +227,19 @@ function withNotes(
       root?: string,
     ) => {
       const others: string[] = [];
-      const own: string[] = [];
+      const own: TurnNote[] = [];
       for (const text of back) {
-        const at = taken.indexOf(text);
-        if (at < 0) others.push(text);
+        const at = taken.findIndex((note) => note.text === text);
+        const note = taken[at];
+        if (!note) others.push(text);
         else {
           taken.splice(at, 1);
-          own.push(text);
+          if (!note.startup) own.push(note);
+          // Only returning this take can make the request eligible again.
+          else if (startup?.state.taken === note.startup) {
+            delete startup.state.taken;
+            restoredContext = note.text;
+          }
         }
       }
       pending = [...own, ...pending];
@@ -312,7 +343,7 @@ type Job = {
   trigger: Trigger;
   channelId?: string;
   /** Shared across in-memory retries. A resumed request has no startup context. */
-  startupContext?: { taken?: true } | null | undefined;
+  startupContext?: StartupContext | null | undefined;
   /** This request already has native placement. */
   nativePlacement?: true;
   /** Private text a plugin added to a mention it delivered
@@ -3961,33 +3992,36 @@ export class AgentRunners {
       const startupContext = job.startupContext;
       const placedInThread = placement && "root" in placement;
       let checkedContext = false;
-      const takeContext =
+      const startup =
         trigger.type === "mention" && mentionChannel && startupContext
-          ? (channel: string, replyRoot?: string) => {
-              if (
-                checkedContext ||
-                startupContext.taken ||
-                channel !== mentionChannel ||
-                (replyRoot === undefined
-                  ? placedInThread
-                  : replyRoot !== trigger.event.id)
-              )
-                return;
-              checkedContext = true;
-              const context = this.host.mentionContext?.(
-                agent,
-                mentionChannel,
-                trigger.event,
-              );
-              if (context) startupContext.taken = true;
-              return context;
+          ? {
+              state: startupContext,
+              read: (
+                channel: string,
+                replyRoot?: string,
+                restored?: string,
+              ) => {
+                if (
+                  channel !== mentionChannel ||
+                  (replyRoot === undefined
+                    ? placedInThread
+                    : replyRoot !== trigger.event.id)
+                )
+                  return;
+                if (restored !== undefined) return restored;
+                if (checkedContext) return;
+                checkedContext = true;
+                return this.host.mentionContext?.(
+                  agent,
+                  mentionChannel,
+                  trigger.event,
+                );
+              },
             }
           : undefined;
       signal.throwIfAborted();
       const turnHandle =
-        notes.length || takeContext
-          ? withNotes(handle, notes, takeContext)
-          : handle;
+        notes.length || startup ? withNotes(handle, notes, startup) : handle;
       // The gateway's context names the conversation the turn moved to.
       const routed =
         placement && routing.gateway
