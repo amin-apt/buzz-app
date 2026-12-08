@@ -683,7 +683,21 @@ export const TypingIndicator = memo(function TypingIndicator({
   // its Activity and offers Stop itself, as message activity does.
   const singleRequests =
     agents.length === 1 && firstAgent ? controls.get(firstAgent) : undefined;
-  const single = singleRequests?.length === 1 ? singleRequests[0] : undefined;
+  // Another request that cannot be stopped from here still needs the chooser,
+  // so the bubble never shows one request while Stop ends another.
+  const otherWork =
+    !!firstAgent &&
+    workingRequests(
+      activity,
+      firstAgent,
+      channelId,
+      threadRootId,
+      !inFlow && audience !== "humans",
+    ).filter(
+      (ids) => !ids.some((id) => presentedRequests.has(`${firstAgent}\n${id}`)),
+    ).length > 1;
+  const single =
+    singleRequests?.length === 1 && !otherWork ? singleRequests[0] : undefined;
   const singleOpen =
     firstAgent && single
       ? activityRequest(firstAgent, single.work, single.threadRootId)

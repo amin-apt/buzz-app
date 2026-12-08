@@ -119,12 +119,20 @@ it("keeps each agent's Stop in the chooser while several work, keeping keyboard 
   const dialog = await screen.findByRole("dialog", { name: "Working now" });
   for (const name of ["Stop Agent", "Stop Other"])
     expect(within(dialog).getByRole("button", { name })).toBeVisible();
-  await user.keyboard("{Escape}");
-  expect(bubble).toHaveFocus();
+  // The open chooser closes once one agent remains, and stays closed after.
   f.update([], one);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(bubble).not.toHaveAttribute("aria-haspopup");
   expect(screen.getByRole("button", { name: "Stop Agent" })).toBeVisible();
+  f.update([], two);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // A second request that cannot be stopped here also keeps the chooser.
+  const { stoppable: _stoppable, ...unstoppable } = localWork(agent, "second");
+  f.update([], { local: [localWork(agent, "first"), unstoppable] });
+  expect(
+    screen.getByRole("button", { name: "Activity: Agent working" }),
+  ).toHaveAttribute("aria-haspopup");
+  expect(screen.queryByRole("button", { name: "Stop Agent" })).toBeNull();
 });
 it("stops the exact controllable request from the general popover and permits retry after failure", async () => {
   const f = fixture();
@@ -235,14 +243,18 @@ it("stops hosted work in its known conversation and keeps Stop pending until the
       },
     ],
   });
+  const open = vi.fn(() => true);
   render(
     <AgentsContext.Provider value={hosted}>
-      <TypingIndicator session={f.session} channelId="channel" />
+      <TypingIndicator
+        session={f.session}
+        channelId="channel"
+        openActivity={open}
+        canOpenActivity={() => true}
+      />
     </AgentsContext.Provider>,
   );
-  await user.click(
-    screen.getByRole("button", { name: "Activity: Agent working" }),
-  );
+  // One hosted request: its Stop is on the bubble, named for its thread.
   const stop = screen.getByRole("button", {
     name: "Stop Agent in Thread · First task",
   });
@@ -256,6 +268,13 @@ it("stops hosted work in its known conversation and keeps Stop pending until the
     expect.anything(),
   );
   expect(stop).toHaveAttribute("aria-disabled", "true");
+  await user.click(
+    screen.getByRole("button", { name: "Activity: Agent stopping" }),
+  );
+  expect(open).toHaveBeenCalledExactlyOnceWith(
+    profileActivityViewTarget(agent),
+    { rootId: root },
+  );
   f.update([entry()], { turns: [], records: [] });
   expect(
     screen.queryByRole("button", { name: "Stop Agent in Thread · First task" }),

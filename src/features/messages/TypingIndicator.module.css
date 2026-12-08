@@ -32,7 +32,8 @@
 /* One stoppable agent: Stop overlays the bubble's end, as on message activity.
    The dots alone are narrower than Stop, so the bubble keeps room for the
    start inset, the dots and the Stop slot; revealing Stop never resizes it. */
-.inlineControls {
+/* :has() outranks .activityBubbleControls' flex, whatever the CSS order. */
+.inlineControls:has(> .inlineStop) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: calc(
@@ -70,7 +71,7 @@
   pointer-events: auto;
 }
 /* While stopping, the status sits beside Stop instead of under it. */
-.inlineControls[data-stopping] {
+.inlineControls[data-stopping]:has(> .inlineStop) {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 .inlineControls[data-stopping] > .inlineStop {

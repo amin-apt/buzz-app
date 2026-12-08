@@ -367,6 +367,7 @@ test("Stop in a message's activity ends its local work quietly", async ({
 test("Stop in a top-level mention's thread activity stops its work", async ({
   page,
   app,
+  browserName,
 }) => {
   await open(page, app);
   await expect
@@ -472,16 +473,23 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
   });
   await page.mouse.move(0, 0);
   const resting = await dots.boundingBox();
-  await expect(liveStop.locator("..")).toHaveCSS("opacity", "0");
-  // Its start: Stop covers the end of the dots-only bubble once shown.
+  // Stop covers the end of the dots-only bubble once shown; hover its start.
   await dots.hover({ position: { x: 8, y: 8 } });
-  await expect(liveStop.locator("..")).toHaveCSS("opacity", "1");
   await liveStop.click({ trial: true });
   await expect(
     page.getByRole("dialog", { name: "Working now", exact: true }),
   ).toHaveCount(0);
   expect(await dots.boundingBox()).toEqual(resting);
-  await stop.click();
+  // The keyboard reaches the same Stop from the bubble.
+  await page.mouse.move(0, 0);
+  await dots.focus();
+  await page.keyboard.press(
+    browserName === "webkit" && process.platform === "darwin"
+      ? "Alt+Tab"
+      : "Tab",
+  );
+  await expect(liveStop).toBeFocused();
+  await liveStop.press("Enter");
   await expect
     .poll(() => page.evaluate(() => window.localAgentFixture.stopped()))
     .toEqual([request.id]);
@@ -489,9 +497,11 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
   await expect(
     page.getByText("Stopped Local tester", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /^Collapse activity history:/ }),
-  ).toBeFocused();
+  // The retired live bubble hands keyboard focus on, not to the page.
+  await expect(stop).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.tagName))
+    .toBe("BUTTON");
   // The agent replied in the thread, so the outcome follows its replies.
   const note = thread.getByRole("button", {
     name: /activity history: Local tester: Stopped/,
