@@ -24,6 +24,7 @@ import { useLiveChannelSummary } from "../../features/relay/react";
 import {
   ClockIcon,
   DotsThreeIcon,
+  RobotIcon,
 } from "../../shared/design-system/icons/index";
 import { channelIcon } from "../../features/channels/channel-icon";
 import { ChannelActivityPopover } from "./ChannelActivityPopover";
@@ -70,6 +71,8 @@ type ItemProps = {
    * is `profile`, or how many it counts. Without either, every member counts. */
   dmFace?: string | undefined;
   dmCount?: number | undefined;
+  /** The agents a DM's name leaves out, listed after it. */
+  dmAgents?: string | undefined;
   profile?: Profile | undefined;
   session: RelaySession;
   working: boolean;
@@ -179,6 +182,7 @@ function ChannelSidebarItemCore({
   channel,
   dmFace,
   dmCount,
+  dmAgents,
   profile,
   session,
   selected,
@@ -289,6 +293,17 @@ function ChannelSidebarItemCore({
             title={channel.name}
             details={session.channelDetails}
           />
+        ) : channel.channelType === "dm" && dmAgents ? (
+          <>
+            <span className="sr-only">{`${channel.name}, with agents ${dmAgents}`}</span>
+            <span aria-hidden="true">
+              {channel.name}
+              <span className={styles.dmAgents}>
+                <RobotIcon size={14} />
+                {dmAgents}
+              </span>
+            </span>
+          </>
         ) : undefined
       }
       menuAction={menuAction}
