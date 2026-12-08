@@ -94,11 +94,14 @@ export function SavedSignInTrouble({
  * issuer again. */
 const ISSUER_REFUSALS = new Set([
   "adapter-refused",
+  "fresh-authentication-required",
   "grant-refused",
   "invalid-assertion",
+  "invalid-dpop-proof",
   "invalid-proof",
   "invalid-response",
   "response-too-large",
+  "sign-in-again",
 ]);
 
 const SIGN_IN_REQUIRED =

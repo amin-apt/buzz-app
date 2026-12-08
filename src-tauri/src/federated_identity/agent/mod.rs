@@ -1279,8 +1279,11 @@ impl From<Failure> for Error {
                 "adapter-refused"
                     | "authorization-denied"
                     | "binding-mismatch"
-                    | "invalid-proof"
+                    | "fresh-authentication-required"
                     | "grant-refused"
+                    | "invalid-dpop-proof"
+                    | "invalid-proof"
+                    | "sign-in-again"
             ),
         }
     }

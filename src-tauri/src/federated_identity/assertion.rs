@@ -27,7 +27,11 @@ const ACQUISITION_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::fro
 fn transient_acquisition_failure(code: &str) -> bool {
     matches!(
         code,
-        "clock-unavailable" | "identity-unavailable" | "network-unavailable" | "network-timeout"
+        "clock-unavailable"
+            | "device-key-signing-unavailable"
+            | "identity-unavailable"
+            | "network-unavailable"
+            | "network-timeout"
     )
 }
 
@@ -956,20 +960,23 @@ impl FederatedIdentity {
 /// not retried automatically; the refusal stands for its session revision,
 /// viewer and relay until one of them changes or the app restarts. A 401
 /// `invalid_grant` decodes as `grant-refused`; on this route it is an
-/// undefined 401 code, so it is terminal too (NIP-FA).
+/// undefined 401 code, so it is terminal too (NIP-FA). A failure to sign
+/// here is not the issuer's answer and is retried (`transient_acquisition_failure`).
 fn refused(failure: &Failure) -> bool {
     matches!(
         failure.code,
         "adapter-refused"
-            | "fresh-authentication-required"
             | "authorization-denied"
             | "binding-mismatch"
             | "clock-skew"
+            | "fresh-authentication-required"
             | "grant-refused"
+            | "invalid-dpop-proof"
             | "invalid-proof"
             | "invalid-response"
             | "invalid-assertion"
             | "response-too-large"
+            | "sign-in-again"
     )
 }
 fn validate_jwt(
@@ -2084,33 +2091,52 @@ mod tests {
     #[tokio::test]
     async fn a_manual_retry_asks_again_after_a_cached_refusal() {
         use super::super::tests::{adapter_with_status, at_adapter, Memory};
-        let denied = serde_json::json!({"error":"authorization_denied"});
-        let (base, server) = adapter_with_status(vec![(403, denied.clone()), (403, denied)]).await;
-        let host = at_adapter(Arc::new(Memory::default()), base);
-        signed_in(&host);
-        let identity = IdentityHost::fixture();
-        let relay = "wss://relay.example";
-        host.discovered(relay, true);
-        let url = Url::parse(relay).unwrap();
-        let ask = || async {
-            host.assertion_for_relay(&identity, &url)
+        for (status, error, code) in [
+            (403, "authorization_denied", "authorization-denied"),
+            (400, "invalid_grant", "sign-in-again"),
+            (401, "invalid_dpop_proof", "invalid-dpop-proof"),
+            (
+                401,
+                "fresh_authentication_required",
+                "fresh-authentication-required",
+            ),
+        ] {
+            let denied = serde_json::json!({ "error": error });
+            let (base, server) =
+                adapter_with_status(vec![(status, denied.clone()), (status, denied)]).await;
+            let host = at_adapter(Arc::new(Memory::default()), base);
+            signed_in(&host);
+            let identity = IdentityHost::fixture();
+            let relay = "wss://relay.example";
+            host.discovered(relay, true);
+            let url = Url::parse(relay).unwrap();
+            let ask = || async {
+                host.assertion_for_relay(&identity, &url)
+                    .await
+                    .err()
+                    .as_deref()
+                    .map(str::to_owned)
+            };
+            assert_eq!(ask().await.as_deref(), Some(code));
+            // Another community's retry, or an automatic one, repeats the refusal.
+            host.forget_refusals("wss://other.example");
+            assert_eq!(ask().await.as_deref(), Some(code));
+            // This community's manual retry asks the issuer again, once.
+            host.forget_refusals(relay);
+            assert_eq!(ask().await.as_deref(), Some(code));
+            assert_eq!(ask().await.as_deref(), Some(code));
+            let served = tokio::time::timeout(std::time::Duration::from_secs(5), server)
                 .await
-                .err()
-                .as_deref()
-                .map(str::to_owned)
-        };
-        assert_eq!(ask().await.as_deref(), Some("authorization-denied"));
-        // Another community's retry, or an automatic one, repeats the refusal.
-        host.forget_refusals("wss://other.example");
-        assert_eq!(ask().await.as_deref(), Some("authorization-denied"));
-        // This community's manual retry asks the issuer again, once.
-        host.forget_refusals(relay);
-        assert_eq!(ask().await.as_deref(), Some("authorization-denied"));
-        assert_eq!(ask().await.as_deref(), Some("authorization-denied"));
-        let served = tokio::time::timeout(std::time::Duration::from_secs(5), server)
-            .await
-            .expect("the manual retry asks the issuer again");
-        assert_eq!(served.unwrap().len(), 2);
+                .expect("the manual retry asks the issuer again");
+            assert_eq!(served.unwrap().len(), 2, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_local_signing_failure_is_retried_not_cached_as_a_refusal() {
+        let failure = Failure::from("device-key-signing-unavailable");
+        assert!(transient_acquisition_failure(failure.code));
+        assert!(!refused(&failure));
     }
 
     #[tokio::test]
