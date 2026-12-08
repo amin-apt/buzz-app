@@ -249,6 +249,11 @@ export function LinkPreviews({
     return () => observer.disconnect();
   });
   const focusLost = useRef(false);
+  // A card or the fold button that leaves while focused hands focus back here.
+  const [guardFocus] = useState(() => (node: HTMLElement | null) => () => {
+    if (node?.contains(node.ownerDocument.activeElement))
+      focusLost.current = true;
+  });
   useLayoutEffect(() => {
     if (!focusLost.current) return;
     focusLost.current = false;
@@ -289,6 +294,7 @@ export function LinkPreviews({
       aria-label="Link previews"
       tabIndex={-1}
       data-link-previews={cards.length ? "" : undefined}
+      data-drawn={drawn ? "" : undefined}
     >
       {shown.map(({ url, at, renderer, status, key: cardKey }) => {
         const key = contributionKey(renderer);
@@ -315,6 +321,7 @@ export function LinkPreviews({
         return (
           <div
             key={cardKey}
+            ref={guardFocus}
             className={styles.card}
             data-link-preview-card={cardKey}
           >
@@ -341,6 +348,7 @@ export function LinkPreviews({
       })}
       {drawn > FOLD_AFTER && (
         <Button
+          ref={guardFocus}
           variant="ghost"
           size="sm"
           type="button"

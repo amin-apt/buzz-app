@@ -207,7 +207,7 @@ export type LinkPreviewStatus = "checking" | "ready" | "needs-setup";
  * matches draws it, so a plugin can claim its own URLs ahead of the default
  * web card; a component that renders nothing, or only hidden elements, leaves
  * the link without a card and takes no place among the three shown before the
- * rest fold.
+ * rest fold. Draw a placeholder while loading, so a card keeps its place.
  * Links written `<url>`, in code, or naming an attachment get no card.
  *
  * With `drafts`, the card also previews the link while it is still in the
