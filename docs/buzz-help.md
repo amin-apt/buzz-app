@@ -211,11 +211,13 @@ if that desktop app is up and running.
   shows what it did. **Reply** on a reply copied to the channel with **Send to
   channel** continues the thread it came from, unless the copy has replies or a
   draft reply of its own, or its original thread was found deleted. A link
-  written as `<https://…>` gets no preview. **Link previews** draws a card for
-  each linked web page; your Buzz reads the page, so the site sees your IP.
+  written as `<https://…>`, or `[label](<https://…>)`, gets no preview. **Link
+  previews** draws a card for each linked web page; your Buzz reads the page,
+  so the site sees your IP.
   Turn it off in **Settings → Plugins**. A preview plugin can offer a × that
   removes one link's preview for everyone on your own message or your agent's;
-  Buzz rewrites that link to `<…>`, and the message isn't marked edited.
+  Buzz puts that link's address in `<…>`, keeping any label, and the message
+  isn't marked edited.
   Previews that support drafts appear above the message box once you pause
   typing; their × sends the link as `<…>`.
 - **Message links** open the message in Channels by default. An enabled plugin
