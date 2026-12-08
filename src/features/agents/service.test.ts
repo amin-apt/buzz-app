@@ -26509,6 +26509,37 @@ describe("synced teams", () => {
       });
     });
 
+    it("retries a move its community reconnects during, once that try ends", async () => {
+      const t = await local([{ ...mine, members: [alder] }], ["local-1"]);
+      const answers = [
+        async (edit: { saving?: (sent: TeamSent) => Promise<void> }) => {
+          await edit.saving?.(sent);
+          return { ...fail, uncertain: true };
+        },
+        async () => ({
+          ok: true,
+          added: [alder],
+          removed: [],
+          skipped: [],
+          created: true,
+        }),
+      ];
+      const channels = teamChannels(async (edit) => answers.shift()?.(edit));
+      const f = await setup({ identities: [here(alder)], storage: t.storage });
+      // Reconnect the moment the failed try reports, before it has ended.
+      const stop = f.service.subscribe(() => {
+        const sync = f.service.teamSync("local-1");
+        if (!("local" in sync) || sync.local !== "failed") return;
+        stop();
+        t.confirm(channels.stores.get(home));
+        f.recover();
+      });
+      await vi.waitFor(() =>
+        expect(f.storage.get(teamsKey)).not.toContain("Mine"),
+      );
+      expect(channels.saveTeam).toHaveBeenCalledTimes(2);
+    });
+
     it("after its first save goes unanswered, retries by resuming its own partial relay copy", async () => {
       const t = await local([{ ...mine, members: [alder] }], ["local-1"]);
       const answers = [

@@ -3013,8 +3013,8 @@ export class AgentsService extends Service implements Agents {
   /** Local teams kept from moving, as while their editor has a draft: how
    * many holds each has. */
   private readonly held = new Map<string, number>();
-  /** Teams whose last hold went while a move of them ran: tried again once
-   * it ends. */
+  /** Teams asked to move again while a move of them ran, as when their last
+   * hold goes or their community reconnects: tried again once it ends. */
   private readonly unheld = new Set<string>();
   /** Local teams whose community already has a different copy, by id: the
    * community. */
@@ -8945,8 +8945,11 @@ export class AgentsService extends Service implements Agents {
     for (const { id: localId } of this.teamList) {
       // Read again each time: an earlier move may have taken a while.
       const local = this.teamList.find((team) => team.id === localId);
-      if (!local || this.moving.has(localId) || this.held.has(localId))
+      if (!local || this.held.has(localId)) continue;
+      if (this.moving.has(localId)) {
+        this.unheld.add(localId);
         continue;
+      }
       const move = this.teamMoves.get(localId);
       const where = moveHome(local.members, (p) => this.homesOf(p), move);
       if (!("home" in where) || where.home !== origin || "stay" in where)
@@ -9048,7 +9051,6 @@ export class AgentsService extends Service implements Agents {
       const left = (this.held.get(id) ?? 1) - 1;
       if (left > 0) return void this.held.set(id, left);
       this.held.delete(id);
-      if (this.moving.has(id)) this.unheld.add(id);
       for (const origin of this.communityConfigs.keys())
         void this.moveTeams(origin);
     };
