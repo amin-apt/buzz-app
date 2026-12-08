@@ -74,15 +74,7 @@ export async function namedSetup(
     };
   }
   const chosen = pick(channelTemplates.snapshot(), template, "template");
-  const ready = () => {
-    const state = local?.snapshot();
-    return state?.status === "ready" ? state.teams : undefined;
-  };
-  let teams = ready();
-  if (chosen.teams.length && !teams) {
-    await local?.refresh();
-    teams = ready();
-  }
+  const teams = local?.snapshot().teams;
   if (chosen.teams.length && !teams)
     throw new Error("Agents teams couldn’t load. Retry creating the channel.");
   const { agents } = await availableDefaults(

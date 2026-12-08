@@ -9908,6 +9908,7 @@ it("reads the list again on refresh and clears the error a failed read left", as
     expect(service.local()).toEqual({
       status: "error",
       agents: [],
+      teams: [],
       error: "Could not read saved agent identities",
     }),
   );
@@ -29789,4 +29790,30 @@ it("gives channel templates a fresh local list when a team changes", async () =>
   const after = service.local();
   expect(after).not.toBe(before);
   expect(after.teams).toContainEqual({ id: team.id, members: [bot] });
+});
+
+it("gives channel templates saved teams on a host without native agents", async () => {
+  const ctx = new Context();
+  ctx.provide("pluginStatus", {
+    isActive: () => true,
+    subscribe: () => () => {},
+  });
+  const storage = memoryStorage();
+  const crew = { id: "crew", name: "Crew", instructions: "", members: [bot] };
+  storage.set(
+    "buzz.agents.teams.v1",
+    JSON.stringify({ version: 1, teams: [crew] }),
+  );
+  const service = new AgentsService(
+    ctx,
+    fakeCommunities(fakeRelay()).communities,
+    undefined,
+    storage,
+  );
+  expect(service.local()).toMatchObject({
+    status: "unavailable",
+    teams: [{ id: "crew", members: [bot] }],
+  });
+  await service.removeTeam("crew");
+  expect(service.local()).toMatchObject({ status: "unavailable", teams: [] });
 });

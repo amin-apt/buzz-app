@@ -50,14 +50,12 @@ function fixture(
     },
     channels: { list: () => ({ status: "ready", channels: [] }) },
   } as unknown as RelaySession;
-  const teams = { status: "ready" };
+  const teams: {
+    status: string;
+    list: { id: string; members: string[] }[] | undefined;
+  } = { status: "ready", list: [{ id: "t1", members: [member, archived] }] };
   const local = {
-    snapshot: () => ({
-      status: teams.status,
-      agents: [],
-      teams: [{ id: "t1", members: [member, archived] }],
-    }),
-    refresh: vi.fn(async () => {}),
+    snapshot: () => ({ status: teams.status, agents: [], teams: teams.list }),
   } as unknown as LocalAgents;
   return { session, local, teams };
 }
@@ -147,7 +145,7 @@ it.each([{ writable: false }, { cached: true }])(
   },
 );
 
-it("reads unloaded teams again, then holds the channel with no code instead of dropping them", async () => {
+it("resolves a template's teams on a host without native agents", async () => {
   channelTemplates.save({
     name: "Team",
     teams: ["t1"],
@@ -155,11 +153,24 @@ it("reads unloaded teams again, then holds the channel with no code instead of d
     canvas: "",
   });
   const { session, local, teams } = fixture();
-  teams.status = "loading";
+  teams.status = "unavailable";
+  expect(await namedSetup(session, local, { template: "Team" })).toMatchObject({
+    agents: [member],
+  });
+});
+
+it("holds the channel with no code when teams haven't loaded, instead of dropping them", async () => {
+  channelTemplates.save({
+    name: "Team",
+    teams: ["t1"],
+    agents: [],
+    canvas: "",
+  });
+  const { session, local, teams } = fixture();
+  teams.list = undefined;
   const failed = await namedSetup(session, local, { template: "Team" }).catch(
     (e: unknown) => e,
   );
-  expect(local.refresh).toHaveBeenCalledOnce();
   expect(failed).toBeInstanceOf(Error);
   expect((failed as { code?: string }).code).toBeUndefined();
 });

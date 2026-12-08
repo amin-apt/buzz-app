@@ -5970,15 +5970,9 @@ export class AgentsService extends Service implements Agents {
             ),
           }
         : {}),
-      ...(state.status === "ready"
-        ? {
-            teams: freezeArray(
-              state.teams.map(({ id, members }) =>
-                Object.freeze({ id, members }),
-              ),
-            ),
-          }
-        : {}),
+      teams: freezeArray(
+        state.teams.map(({ id, members }) => Object.freeze({ id, members })),
+      ),
       ...(state.error ? { error: state.error } : {}),
     });
     this.localCache = { identities, state, bindings, remote, hosted, value };
