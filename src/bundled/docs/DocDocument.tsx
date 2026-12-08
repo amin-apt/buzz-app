@@ -1097,6 +1097,7 @@ export function DocDocument({
             doc={doc}
             workspace={workspace}
             trigger={shareTrigger}
+            visit={view?.dialog === "share"}
             onClose={() => setDialog(undefined)}
           />
         )}

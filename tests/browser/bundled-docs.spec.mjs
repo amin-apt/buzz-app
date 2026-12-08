@@ -553,7 +553,33 @@ test("edits and preserves drafts using host UI, then adopts an agent revision wi
   await expect(
     share.getByRole("button", { name: "Link copied" }),
   ).toBeVisible();
+  await page.goBack();
+  await expect(share).toBeHidden();
+  await expect(article).toBeVisible();
+  await page.goForward();
+  await expect(share).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+BracketLeft");
+  await expect(share).toBeHidden();
+  await expect(article).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+BracketRight");
+  await expect(share).toBeVisible();
+  // The desktop host forwards mouse history input through these events.
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("buzz:history-back")),
+  );
+  await expect(share).toBeHidden();
+  await expect(article).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("buzz:history-forward")),
+  );
+  await expect(share).toBeVisible();
   await share.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(share).toBeHidden();
+  await page.goBack();
+  await expect(search).toBeVisible();
+  await expect(share).toBeHidden();
+  await page.goForward();
+  await expect(article).toBeVisible();
   await expect(share).toBeHidden();
   const body = article.getByRole("textbox", { name: "Doc body", exact: true });
   await body.fill("");

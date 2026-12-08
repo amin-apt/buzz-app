@@ -324,6 +324,31 @@ export function WorkingDocsCommunity({
         navigator.snapshot().entry.id !== request.entryId
       )
         return;
+      const current = requestedDestination;
+      if (
+        current?.view === "doc" &&
+        next.view === "doc" &&
+        current.id === next.id &&
+        current.channel === next.channel
+      ) {
+        // Sharing is a visit on top of the exact document route. Keep its
+        // opener intact so explicit Close can return there without a new stop.
+        if (!current.dialog && next.dialog === "share") {
+          void navigator.open(
+            workingTarget(request.target, { ...current, dialog: "share" }),
+            { focus: "preserve" },
+          );
+          return;
+        }
+        if (current.dialog === "share" && !next.dialog) {
+          const { dialog: _dialog, ...document } = current;
+          navigator.dismiss(
+            [request.entryId],
+            workingTarget(request.target, document),
+          );
+          return;
+        }
+      }
       const target = workingTarget(request.target, next);
       if (targetKey(target) === targetKey(navigator.snapshot().entry.target))
         return;
@@ -332,7 +357,7 @@ export function WorkingDocsCommunity({
         replace,
       });
     },
-    [navigator, request],
+    [navigator, request, requestedDestination],
   );
   const open = (address: DocAddress, replace = false) => {
     reveal(address);
