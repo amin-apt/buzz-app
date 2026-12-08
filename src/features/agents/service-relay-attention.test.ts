@@ -322,6 +322,8 @@ async function relayAttentionSetup(
     },
     /** Who the attention channel's roster has now. */
     roster: () => members,
+    /** The `d` of each live record in the attention channel. */
+    live: () => current().map((event) => tag(event, "d")),
     /** Each roster change its owner's client made, in order. */
     changes: () => changes.map(({ pubkey, role }) => ({ pubkey, role })),
     /** Gives `pubkey` this role in the channel, without telling anyone. */
@@ -1979,9 +1981,18 @@ it("switches nothing when another writer changes this device's objects during th
   expect(f.roster()).toEqual([viewer]);
 });
 
-it("switches to the community's set once an add landed, writing nothing more", async () => {
-  const f = await relayAttentionSetup({ device: deviceHere() });
-  // The add is confirmed, but the roster Find reads does not show the agent.
+it("finishes this device's own move that stopped after its add, keeping an edit and a removal made here since", async () => {
+  const f = await relayAttentionSetup({
+    device: {
+      ...deviceHere(),
+      "interest/other": {
+        slug: "interest/other",
+        value: { type: "interest", instructions: "Other." },
+        modifiedAt: 1,
+      },
+    },
+  });
+  // The add lands, but the roster Find reads does not show the agent.
   const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
   const real = find.getMockImplementation() as (
     ...args: unknown[]
@@ -1997,22 +2008,28 @@ it("switches to the community's set once an add landed, writing nothing more", a
   );
   expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
   find.mockImplementation(real);
-  // The add was the commit: an edit here since is dropped.
+  expect(f.roster()).toEqual([viewer, bot]);
+  // Saved here and acknowledged while the switch waits: an edit, then a
+  // removal.
   await f.service.save(bot, {
     attention: {
       "interest/default": { type: "interest", instructions: "Edited." },
+      "interest/other": { type: "interest", instructions: "Other." },
     },
   });
-  const before = f.ownerWrites.length;
+  await f.service.save(bot, { attention: { "interest/other": null } });
   await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
     migrated: true,
   });
-  expect(f.ownerWrites).toHaveLength(before);
-  expect(f.service.find(bot)?.attentionStorage).toBe("relay");
-  expect(
-    f.service.find(bot)?.attention["interest/default"]?.value,
-  ).toMatchObject({ instructions: "Here." });
+  const moved = f.service.find(bot);
+  expect(moved?.attentionStorage).toBe("relay");
+  expect(moved?.attention["interest/default"]?.value).toMatchObject({
+    instructions: "Edited.",
+  });
+  expect(moved?.attention["interest/other"]).toBeUndefined();
+  expect(f.live()).toHaveLength(1);
 });
+
 it("a repeated move of an agent already moved leaves its channel's roster alone", async () => {
   const f = await relayAttentionSetup({ device: deviceHere() });
   await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
@@ -2119,4 +2136,42 @@ it("removes what the agent paid attention to there when it leaves, so adding it 
   // Its readable record and the one it can't read, both removed.
   expect(ops).toEqual(["delete", "delete"]);
   expect(f.roster()).toEqual([viewer]);
+});
+
+it("takes the agent out of its channel first, so a Leave whose delete fails leaves nothing it reads", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+    migrated: true,
+  });
+  await f.seed("interest/second", {
+    type: "interest",
+    instructions: "Second.",
+  });
+  const writer = f.session.configArtifactWriter as unknown as {
+    publish: (event: RelayEvent, signal: AbortSignal) => Promise<unknown>;
+  };
+  const publish = writer.publish;
+  let sent = 0;
+  writer.publish = async (event, signal) => {
+    sent += 1;
+    if (sent === 2) throw new PublishRejected("refused", "blocked: not now");
+    await publish(event, signal);
+  };
+  const service = f.service as unknown as {
+    bindingOf(agent: unknown): unknown;
+    leaveAttention(
+      binding: unknown,
+      pubkey: string,
+      signal: AbortSignal,
+    ): Promise<void>;
+  };
+  await expect(
+    service.leaveAttention(
+      service.bindingOf(f.service.find(bot)),
+      bot,
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow();
+  expect(f.roster()).toEqual([viewer]);
+  expect(f.live()).toHaveLength(1);
 });

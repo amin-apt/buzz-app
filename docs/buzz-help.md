@@ -589,8 +589,9 @@ pause or delete each item there. Every wake-up costs model tokens.
 **Settings → Plugins → Attention** turns it off for all your local agents;
 mentions still work.
 Buzz moves an agent's Attention to its community by itself, once, and the
-community's copy is the one that counts from then on. A move either finishes
-or changes nothing. If another device moved it there first, the agent
+community's copy is the one that counts from then on. Until a move
+finishes, this device's copy counts, edits made during it included. If
+another device moved it there first, the agent
 switches to that copy and this device's differences are dropped. A move that
 stops tries again after an edit here, when the community reconnects, or after
 Buzz restarts. Removing an agent from a community removes its Attention there

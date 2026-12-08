@@ -8441,9 +8441,23 @@ export class AgentsService extends Service implements Agents {
     // An archived channel takes no member change, so leaving never waits
     // on one its owner archived.
     if (!found || found.archived) return;
+    if (found.members?.includes(pubkey)) {
+      const left = await channels.removeMember(found.id, pubkey);
+      // A removal whose answer was lost may still have applied: the roster
+      // decides.
+      const after =
+        left.status === "uncertain"
+          ? await channels.find("agent-attention", agentSubject(pubkey), signal)
+          : found;
+      if (left.status !== "confirmed" && after?.members?.includes(pubkey))
+        throw new Error(
+          `It is still in its attention channel: ${left.error ?? "the change failed"}`,
+        );
+    }
     // Removing the agent is its owner's confirmed choice to drop what it paid
     // attention to here, records it can't read included, so adding it back
-    // starts it over.
+    // starts it over. With the agent out first, nothing reads a set a failed
+    // delete leaves part way, and a later move's staging empties it.
     const read = binding.session.snapshotRead;
     const artifacts = binding.session.configArtifactWriter;
     if (read && artifacts && binding.session.artifactSync) {
@@ -8462,19 +8476,6 @@ export class AgentsService extends Service implements Agents {
           slugs.map((slug) => ({ slug, value: null })),
         );
     }
-    if (!found.members?.includes(pubkey)) return;
-    const left = await channels.removeMember(found.id, pubkey);
-    if (left.status === "confirmed") return;
-    // A removal whose answer was lost may still have applied: the roster
-    // decides.
-    const after =
-      left.status === "uncertain"
-        ? await channels.find("agent-attention", agentSubject(pubkey), signal)
-        : found;
-    if (after?.members?.includes(pubkey))
-      throw new Error(
-        `It is still in its attention channel: ${left.error ?? "the change failed"}`,
-      );
   }
 
   memberships(pubkey: string) {
@@ -10055,11 +10056,12 @@ export class AgentsService extends Service implements Agents {
   /** Moves the agent's attention from this device to its community (NIP-AP
    * "Turning relay storage on"). While the agent is not in its channel,
    * nothing reads it: the move makes it exactly this device's set, reads it
-   * back, adds the agent and switches. Adding the agent is the one commit
-   * point: once it is in, a move finished, here or on another device, and
-   * the agent switches to the community's set with nothing written. The
-   * result lists what differed. Its timers keep running from this device's
-   * set until the switch. */
+   * back, saves that it is adding the agent there, adds it and switches. A
+   * try that finds that saved channel finishes this device's own move, edits
+   * made here since included. With none saved, an agent already in its
+   * channel was moved by another device: it switches to the community's set
+   * with nothing written. The result lists what differed. Its timers keep
+   * running from this device's set until the switch. */
   migrateAttention(key: AgentKey): Promise<AttentionMigration> {
     const moving = this.attentionMoving.get(key);
     if (moving) return moving;
@@ -10142,10 +10144,14 @@ export class AgentsService extends Service implements Agents {
       });
     // The set it switches to, read back complete.
     let back = await readSet();
-    // The agent is in its channel: the add is the move's one commit point
-    // (Turning relay storage on, step 4), so a move finished, here or on
-    // another device. The community's set counts and nothing is written.
-    if (!found.members?.includes(identity.pubkey)) {
+    // This device saved, before its own add, that the channel is still its
+    // staging: a move that stopped after that add finishes from here, edits
+    // made since included.
+    const joining = saved.attentionJoining === channel;
+    // Otherwise the agent being in its channel means a move finished on
+    // another device (Turning relay storage on, step 4): the community's set
+    // counts and nothing is written.
+    if (joining || !found.members?.includes(identity.pubkey)) {
       // Moving this device's set would lose a record here it can't read.
       const unreadable = Object.keys(saved.skipped ?? {});
       if (unreadable.length)
@@ -10169,13 +10175,28 @@ export class AgentsService extends Service implements Agents {
       // next try writes it again.
       if (!compareAttention(attention, back).migrated)
         throw new Error("its community's copy changed during the move");
+      // Saved before the add, so a stop after it still knows the channel is
+      // this device's to finish.
+      if (!joining)
+        await this.changeNow(key, async (current) => {
+          if (!current) throw new Error("No such agent on this device");
+          if (current.attentionStorage === "relay") return current;
+          if (
+            JSON.stringify(canonical(current.attention)) !==
+            JSON.stringify(canonical(attention))
+          )
+            throw new ChangedHere("Its attention changed here during the move");
+          if (await this.savedElsewhere(key))
+            throw new Error(
+              "Another Buzz on this device changed its attention; restart Buzz to move it",
+            );
+          return { ...current, attentionJoining: channel };
+        });
       // Only now, with the set written and read back, may the agent read it
       // (Turning relay storage on, step 4).
-      const added = await channels.addMember(
-        channel,
-        identity.pubkey,
-        controller.signal,
-      );
+      const added = found.members?.includes(identity.pubkey)
+        ? ({ status: "confirmed" } as const)
+        : await channels.addMember(channel, identity.pubkey, controller.signal);
       if (added.status === "failed")
         throw new Error(
           `The agent could not join its attention channel: ${added.error ?? "its result is unknown"}`,
@@ -10217,7 +10238,8 @@ export class AgentsService extends Service implements Agents {
       // sync, so nothing is held or dropped across the switch.
       this.attentionVerified.set(key, back);
       this.attentionMoved.set(key, headIds(back));
-      return { ...mirrored(current, back), attentionStorage: "relay" };
+      const { attentionJoining: _, ...moved } = mirrored(current, back);
+      return { ...moved, attentionStorage: "relay" };
     });
     return result;
   }
