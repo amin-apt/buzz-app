@@ -246,6 +246,36 @@ export const fixturePlugins: readonly BundledPlugin[] = [
   newChatFixture,
   {
     manifest: {
+      id: "fixture.row-button",
+      name: "Row button fixture",
+      apiVersion: 1,
+    },
+    module: {
+      inject: ["panels"],
+      apply(ctx) {
+        const params = new URL(location.href).searchParams;
+        if (!params.has("channel-row-button")) return;
+        // A Lead-like panel. It stays eligible beside a Lead chip, as a Lead
+        // whose brief hasn't sent can still be retried from New Lead.
+        ctx.panels.register({
+          id: "new-lead",
+          title: "New Lead",
+          matches: () => false,
+          channelPlacement: "side",
+          channelMenu: {
+            label: "New Lead",
+            eligible: () => !params.has("row-button-ineligible"),
+            rowButton: { text: "Lead" },
+          },
+          component: ({ target }) => (
+            <p data-fixture-new-lead={target}>New Lead for {target}</p>
+          ),
+        });
+      },
+    },
+  },
+  {
+    manifest: {
       id: "fixture.notices",
       name: "Notice fixture",
       apiVersion: 1,

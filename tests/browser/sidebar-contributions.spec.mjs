@@ -966,6 +966,120 @@ appTest.describe("Solo header accessories", () => {
     });
   };
 
+  appTest.describe("Selected row buttons", () => {
+    appTest.use({
+      channelNames: { alpha: "buzz-nexus", beta: "Beta", gamma: "general" },
+    });
+
+    appTest(
+      "show a channel menu panel's button on the selected row, never beside a Lead chip",
+      async ({ page, app }) => {
+        await admitNewTask(page);
+        await page.goto(
+          `${app.origin}/?solo-region-fixture&team-row-channel-group&team-row-lead&channel-row-button`,
+        );
+        await openPage(page, "Messages");
+        const general = page.getByRole("button", {
+          name: "general",
+          exact: true,
+        });
+        const row = general.locator(
+          "xpath=ancestor::*[@data-channel-sidebar-row][1]",
+        );
+        const newLead = row.getByRole("button", { name: "New Lead" });
+        // The row's buttons fade together in their slot.
+        const shown = row.locator("[data-row-button-slot]");
+        // An unselected row has none.
+        await general.hover();
+        await expect(newLead).toHaveCount(0);
+        await general.click();
+        await page.mouse.move(0, 0);
+        await expect(shown).toHaveCSS("opacity", "0");
+        await general.hover();
+        await expect(shown).toHaveCSS("opacity", "1");
+        await expect(newLead).toHaveText("Lead");
+        // It follows the name, inside the row.
+        const name = await general.evaluate((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(
+            button.querySelector("[data-row-button-space]").parentElement
+              .firstElementChild,
+          );
+          return range.getBoundingClientRect().right;
+        });
+        const box = await newLead.boundingBox();
+        const rowBox = await row.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(name);
+        expect(box.x + box.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
+        // Tab reaches it from the row, and keyboard focus shows it.
+        await page.mouse.move(0, 0);
+        await general.focus();
+        await page.keyboard.press("Tab");
+        await expect(newLead).toBeFocused();
+        await expect(shown).toHaveCSS("opacity", "1");
+        await page.keyboard.press("Enter");
+        await expect(page.getByText("New Lead for gamma")).toBeVisible();
+
+        // A Team row with a Lead chip shows only its chip, though New Lead is
+        // still eligible there.
+        const team = page.locator('[data-team-row-channel-group="alpha"]');
+        const nexus = team.getByRole("button", {
+          name: "buzz-nexus",
+          exact: true,
+        });
+        await nexus.click({ position: { x: 40, y: 8 } });
+        await nexus.hover({ position: { x: 40, y: 8 } });
+        await expect(
+          team.getByRole("button", { name: "Open Lead: alpha Lead" }),
+        ).toBeVisible();
+        await expect(
+          team.getByRole("button", { name: "New Lead" }),
+        ).toHaveCount(0);
+      },
+    );
+
+    appTest(
+      "keep a selected Team row's button while its own actions hold the pointer",
+      async ({ page, app }) => {
+        await admitNewTask(page);
+        await page.goto(
+          `${app.origin}/?solo-region-fixture&team-row-channel-group&channel-row-button`,
+        );
+        await openPage(page, "Messages");
+        const team = page.locator('[data-team-row-channel-group="alpha"]');
+        const nexus = team.getByRole("button", {
+          name: "buzz-nexus",
+          exact: true,
+        });
+        const newLead = team.getByRole("button", { name: "New Lead" });
+        const newTask = team.getByRole("button", {
+          name: "New task in buzz-nexus",
+        });
+        await nexus.click({ position: { x: 40, y: 8 } });
+        await newTask.hover();
+        await expect(team.locator("[data-row-button-slot]")).toHaveCSS(
+          "opacity",
+          "1",
+        );
+        expect(
+          (await newLead.boundingBox()).x + (await newLead.boundingBox()).width,
+        ).toBeLessThanOrEqual((await newTask.boundingBox()).x);
+        await newLead.click();
+        await expect(page.getByText("New Lead for alpha")).toBeVisible();
+
+        // An ineligible channel has no button.
+        await page.goto(
+          `${app.origin}/?solo-region-fixture&team-row-channel-group&channel-row-button&row-button-ineligible`,
+        );
+        await openPage(page, "Messages");
+        await nexus.click({ position: { x: 40, y: 8 } });
+        await nexus.hover({ position: { x: 40, y: 8 } });
+        await expect(newTask).toHaveCSS("opacity", "1");
+        await expect(newLead).toHaveCount(0);
+      },
+    );
+  });
+
   appTest.describe("Team channel actions", () => {
     const title = "alpha-channel-planning-and-weekly-status-updates";
     appTest.use({

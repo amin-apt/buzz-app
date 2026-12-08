@@ -282,13 +282,28 @@ it("validates and freezes launcher metadata without changing target resolution",
       {},
       { label: "", eligible: () => true },
       { label: "Usage", eligible: true },
+      ...[
+        null,
+        {},
+        { text: " " },
+        { text: "x".repeat(41) },
+        { text: "A\nB" },
+      ].map((rowButton) => ({
+        label: "Usage",
+        eligible: () => true,
+        rowButton,
+      })),
     ]) {
       expect(() =>
         ctx.panels.register({ ...base, channelMenu } as never),
       ).toThrow("channel menu");
     }
     const launcher = { icon: "/icon.png", target: "" };
-    const channelMenu = { label: "Usage", eligible: () => true };
+    const channelMenu = {
+      label: "Usage",
+      eligible: () => true,
+      rowButton: { text: "Usage" },
+    };
     for (const linkMenu of [
       null,
       {},
@@ -318,6 +333,7 @@ it("validates and freezes launcher metadata without changing target resolution",
     label = "mutated";
     launcher.icon = "/mutated.png";
     channelMenu.label = "mutated";
+    channelMenu.rowButton.text = "mutated";
   });
   await fiber.await();
   expect(panels.snapshot()[0]?.launcher).toEqual({
@@ -327,6 +343,12 @@ it("validates and freezes launcher metadata without changing target resolution",
   expect(Object.isFrozen(panels.snapshot()[0]?.launcher)).toBe(true);
   expect(panels.snapshot()[0]?.channelMenu?.label).toBe("Usage");
   expect(Object.isFrozen(panels.snapshot()[0]?.channelMenu)).toBe(true);
+  expect(panels.snapshot()[0]?.channelMenu?.rowButton).toEqual({
+    text: "Usage",
+  });
+  expect(Object.isFrozen(panels.snapshot()[0]?.channelMenu?.rowButton)).toBe(
+    true,
+  );
   expect(panels.snapshot()[0]?.linkMenu?.label).toBe("Open Notes");
   expect(Object.isFrozen(panels.snapshot()[0]?.linkMenu)).toBe(true);
   expect(panels.resolve("")).toBeUndefined();
