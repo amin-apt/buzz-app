@@ -2716,6 +2716,9 @@ export function createRelaySession(
       input.visibility,
       input.description,
       input.ttlSeconds,
+      input.labels,
+      input.system,
+      input.migration,
       section,
       template,
     ]);
