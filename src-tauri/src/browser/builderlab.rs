@@ -73,12 +73,22 @@ pub enum ViewerPage {
     /// The exchange refused the sign-in itself. Trying again, or signing out
     /// and back in where this build signs in, may work.
     SignIn,
+    /// The session is bound to this device and is never lent as a bearer
+    /// token, so no retry opens the app here.
+    DeviceBound,
 }
 
 fn unavailable(message: &str) -> ViewerError {
     ViewerError {
         message: message.into(),
         page: Some(ViewerPage::Unavailable),
+    }
+}
+
+fn device_bound(message: &str) -> ViewerError {
+    ViewerError {
+        message: message.into(),
+        page: Some(ViewerPage::DeviceBound),
     }
 }
 
@@ -239,7 +249,7 @@ fn exchange_request(
             ))
         }
         ViewerAuth::Federated(revision) if fi.device_bound(&revision) => {
-            Err(unavailable(FI_DEVICE_BOUND))
+            Err(device_bound(FI_DEVICE_BOUND))
         }
         ViewerAuth::Federated(revision) => fi
             .with_session(|token, current, config| {

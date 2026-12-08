@@ -2065,6 +2065,7 @@ async fn bound_exchange_restore_and_sign_out_keep_then_retire_the_same_device_ke
     assert_eq!(record.device_key.as_deref(), Some(handle.as_str()));
     assert!(owner.with_session(|_, _, _| ()).is_none());
     assert!(owner.device_bound(&owner.snapshot().revision));
+    assert!(owner.snapshot().device_bound);
     assert!(!owner.device_bound("another-revision"));
     let restored = bound_host(memory.clone(), base);
     assert!(matches!(restored.restore().await.status, Status::SignedIn));

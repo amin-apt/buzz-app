@@ -78,6 +78,9 @@ pub(crate) struct Snapshot {
     /// clock, in seconds, when far enough off to suggest this clock is wrong
     /// (`protocol::clock_offset`). The refusal itself is reported unchanged.
     clock_offset: Option<i64>,
+    /// The signed-in session is bound to a device key. Features that need a
+    /// bearer token (`device_bound`) are not available with it.
+    device_bound: bool,
 }
 
 impl Snapshot {
@@ -595,6 +598,7 @@ impl FederatedIdentity {
             cleanup: false,
             renewing: false,
             clock_offset: None,
+            device_bound: false,
         };
         let (changes, _) = watch::channel(snapshot.clone());
         let (account_changes, _) = watch::channel(None);
@@ -859,6 +863,7 @@ impl FederatedIdentity {
         state.snapshot.expires_at = Some(session.record.expires_at.clone());
         state.snapshot.expiring = false;
         state.snapshot.cleanup = false;
+        state.snapshot.device_bound = session.key.is_some();
         state.ended = false;
         self.signed_in(state, session.record.email.clone());
         self.watch_expiry(&session, state.cancellation.clone());
@@ -1065,6 +1070,7 @@ impl FederatedIdentity {
         state.snapshot.expires_at = None;
         state.snapshot.expiring = false;
         state.snapshot.cleanup = false;
+        state.snapshot.device_bound = false;
         state.ended = false;
         let session = state.session.take();
         self.publish(state);
