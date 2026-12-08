@@ -2198,9 +2198,21 @@
       }
     }
 
-    /* In-flow actions can replace metadata from anywhere on the heading. */
+    /* In-flow actions replace metadata when their heading or card is hovered. */
     :is(
-        .navigation-section-heading:hover
+        :is(
+            .navigation-section-heading:hover,
+            :where(
+                [data-sidebar-card]:hover,
+                .buzz-sidebar-navigation
+                  .navigation-card:hover
+                  > .navigation-card-row
+              )
+              > :is(
+                .navigation-section-heading,
+                [data-solo-menu-id] > .navigation-section-heading
+              )
+          )
           > .navigation-section-heading-trailing
           > .navigation-section-heading-actions[data-has-metadata]:has(
             > [data-navigation-reveal="in-flow"]
@@ -2231,6 +2243,16 @@
        the sidebar. Within the sidebar, the hovered row owns its actions. */
     :is(
         .navigation-section-heading:hover,
+        :where(
+            [data-sidebar-card]:hover,
+            .buzz-sidebar-navigation
+              .navigation-card:hover
+              > .navigation-card-row
+          )
+          > :is(
+            .navigation-section-heading,
+            [data-solo-menu-id] > .navigation-section-heading
+          ),
         html[data-keyboard-navigation] .navigation-section-heading:focus-within,
         .navigation-section-heading:has(
           > .navigation-section-heading-actions[data-navigation-reveal="true"]:focus-within
