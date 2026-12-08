@@ -224,18 +224,14 @@ it("measures a gutter disclosure and keeps its title controls current through a 
   expect(h.row(h.title.id)).toBeNull();
   await user.click(mark);
   expect(h.row(h.title.id)).not.toBeNull();
-  expect(
-    within(
-      screen.getByRole("region", { name: "Channel message history" }),
-    ).queryByRole("region"),
-  ).toBeNull();
+  const tray = screen.getByRole("region", { name: "1 update" });
   resizeVirtualizer(602);
   expect(
-    screen.getByRole("button", {
+    within(tray).getByRole("button", {
       name: /^Thread by .*: A title in the gutter/,
     }),
   ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Collapse" }));
+  await user.click(mark);
   expect(h.row(h.title.id)).toBeNull();
 });
 
@@ -247,12 +243,13 @@ it("selects the newest visible message while gutter titles are collapsed and inc
   });
   expect(selectNewestMessage(history)).toBe(true);
   expect(selectedMessage()?.row.id).toBe(h.last.id);
-  await user.click(
-    screen.getByRole("button", { name: /thread: A title in the gutter/ }),
-  );
+  const mark = screen.getByRole("button", {
+    name: /thread: A title in the gutter/,
+  });
+  await user.click(mark);
   expect(selectNewestMessage(history)).toBe(true);
   expect(selectedMessage()?.row.id).toBe(h.title.id);
-  await user.click(screen.getByRole("button", { name: "Collapse" }));
+  await user.click(mark);
   expect(selectNewestMessage(history)).toBe(true);
   expect(selectedMessage()?.row.id).toBe(h.last.id);
 });

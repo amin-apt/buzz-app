@@ -15,7 +15,7 @@ import { PreviewCard } from "../../shared/design-system/ui/PreviewCard";
 import { Button } from "../../shared/design-system/ui/Button";
 import { ThreadIcon } from "../../shared/design-system/icons";
 import { avatarMedia } from "../../shared/avatar-source";
-import { formatFullTimestamp, formatTime } from "../../shared/datetime";
+import { formatFullTimestamp } from "../../shared/datetime";
 import { useMessageDensity } from "../../shared/theme/message-density";
 import { threadTitleText } from "./thread-title-line";
 import styles from "./GutterMarkRun.module.css";
@@ -314,9 +314,8 @@ export function GutterMarkRun({
     setPreview(undefined);
     onToggle();
   };
-  const first = rows[0],
-    last = rows.at(-1);
-  if (!first || !last) return null;
+  const first = rows[0];
+  if (!first) return null;
   const updatesLabel = `${rows.length} ${rows.length === 1 ? "update" : "updates"}`;
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Handles Escape bubbling from tray controls without adding a focus target or landmark.
@@ -464,20 +463,11 @@ export function GutterMarkRun({
         );
       })}
       {expanded && (
-        <div id={trayId} className={styles.tray}>
-          <div className={styles.trayHeader}>
-            <span>
-              {updatesLabel} · {formatTime(first.createdAt)}–
-              {formatTime(last.createdAt)}
-            </span>
-            <Button size="xs" variant="ghost" onClick={collapse}>
-              Collapse
-            </Button>
-          </div>
+        <section id={trayId} className={styles.tray} aria-label={updatesLabel}>
           {rows.map((row) => (
             <div key={row.id}>{renderHistory(row)}</div>
           ))}
-        </div>
+        </section>
       )}
     </div>
   );

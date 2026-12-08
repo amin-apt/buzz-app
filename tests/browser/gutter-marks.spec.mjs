@@ -126,6 +126,8 @@ for (const density of ["default", "compact"]) {
           history.getByRole("button", { name: /^Thread by/ }),
         ).toHaveCount(3);
         await expect(mark).toHaveAttribute("aria-expanded", "true");
+        const tray = history.getByRole("region", { name: "3 updates" });
+        await expect(tray).toBeVisible();
         await page.screenshot({
           path: testInfo.outputPath(`gutter-${density}-${width}-tray.png`),
         });
@@ -141,18 +143,13 @@ for (const density of ["default", "compact"]) {
           await expect(page.getByRole("menu")).toBeVisible();
           await page.keyboard.press("Escape");
           await expect(page.getByRole("menu")).toHaveCount(0);
-          await expect(
-            history.getByRole("button", { name: "Collapse", exact: true }),
-          ).toBeVisible();
+          await expect(tray).toBeVisible();
         }
-        await history
-          .getByRole("button", { name: "Collapse", exact: true })
-          .click();
+        await mark.click();
         await expect(
           history.getByRole("button", { name: /^Thread by/ }),
         ).toHaveCount(0);
-        await expect(mark).toBeFocused();
-        await expect(mark).toBeInViewport({ ratio: 1 });
+        await expect(mark).toHaveAttribute("aria-expanded", "false");
         await expect(
           page.getByRole("button", { name: /^Open thread/ }),
         ).toHaveCount(0);
@@ -245,7 +242,7 @@ test("a toolbar clears the nearest mark when a day divider splits title runs", a
   }
 });
 
-test("a completed collapse handoff leaves incoming messages free to follow the bottom", async ({
+test("closing the tray with Escape leaves incoming messages free to follow the bottom", async ({
   page,
 }) => {
   const server = await createServer({
@@ -270,8 +267,8 @@ test("a completed collapse handoff leaves incoming messages free to follow the b
     const mark = history.locator("[data-gutter-side]");
     await clickRow(page, mark, history);
     await history
-      .getByRole("button", { name: "Collapse", exact: true })
-      .click();
+      .getByRole("button", { name: /^Thread by .*: Second thread title/ })
+      .press("Escape");
     await virtuaIdle(page, history);
     await expect(mark).toBeFocused();
     await expect(mark).toBeInViewport({ ratio: 1 });

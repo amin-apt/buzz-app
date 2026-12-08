@@ -100,14 +100,6 @@
   margin-inline: calc(var(--size-message-avatar) + var(--space-3));
   padding-block: var(--space-3);
 }
-.trayHeader {
-  @apply text-caption;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  color: var(--text-subtle);
-}
 .preview {
   display: grid;
   gap: var(--space-3);
