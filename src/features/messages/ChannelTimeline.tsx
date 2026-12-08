@@ -880,6 +880,7 @@ function Timeline({
         ? gutterRuns(
             chronologicalRows,
             (row) =>
+              !row.relayedFrom?.verified &&
               isThreadTitleLine(row, startsThreads) &&
               !findMessageRenderer(titleRenderers, row),
             newMessageBoundaryId,

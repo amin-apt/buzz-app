@@ -1774,6 +1774,35 @@ it("folds a run of relayed messages into one line that opens to each message", (
   }
 });
 
+it("keeps verified relayed titles in their own disclosure next to a gutter mark", () => {
+  const { owner, updates, content } = activityFixture();
+  setThreadTitlePresentation("activity-folding", "alpha", "gutter");
+  const rows = updates(3).map(({ audience: _audience, ...row }, index) => ({
+    ...row,
+    threadTitle: true as const,
+    ...(index > 0 && { relayedFrom: { agent: "zerk", verified: true } }),
+  }));
+  try {
+    render(content(rows, undefined, false, owner.session, true));
+    fireEvent.click(screen.getByRole("button", { name: /thread: Update 0/ }));
+    expect(screen.getByRole("region", { name: "1 update" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Retain activity-1" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Show 2 messages by zerk/ }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Retain activity-1" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Retain activity-2" }),
+    ).toBeVisible();
+  } finally {
+    owner.dispose();
+  }
+});
+
 it("restores the exact title's offset inside a measured gutter run", () => {
   const { owner, updates, content } = activityFixture();
   const frames: FrameRequestCallback[] = [];

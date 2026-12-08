@@ -138,6 +138,18 @@ export function GutterMarkRun({
         : undefined;
     let before: HTMLElement | undefined, after: HTMLElement | undefined;
     let observer: ResizeObserver | undefined;
+    let mutations: MutationObserver | undefined;
+    const observeMutations = () => {
+      if (!mutations) return;
+      mutations.disconnect();
+      mutations.observe(list, { childList: true, subtree: true });
+      if (!compact) return;
+      // A text edit can change the seam clearance without resizing the row.
+      if (before)
+        mutations.observe(before, { characterData: true, subtree: true });
+      if (after)
+        mutations.observe(after, { characterData: true, subtree: true });
+    };
     const watch = (
       old: HTMLElement | undefined,
       next: HTMLElement | undefined,
@@ -150,8 +162,13 @@ export function GutterMarkRun({
     };
     const update = () => {
       if (expanded) return true;
-      before = watch(before, find(previousId));
-      after = watch(after, find(nextId));
+      const previous = find(previousId);
+      const next = find(nextId);
+      if (previous !== before || next !== after) {
+        before = watch(before, previous);
+        after = watch(after, next);
+        if (compact) observeMutations();
+      }
       // Read committed padding: a second measurement can precede React's
       // commit of the result from the first one.
       const { top: y, height: total } = node.getBoundingClientRect();
@@ -218,14 +235,14 @@ export function GutterMarkRun({
       });
     };
     observer = new ResizeObserver(schedule);
-    const mutations = new MutationObserver(schedule);
-    mutations.observe(list, { childList: true, subtree: true });
+    mutations = new MutationObserver(schedule);
+    observeMutations();
     observer.observe(list);
     if (before) observer.observe(before);
     if (after) observer.observe(after);
     return () => {
       observer?.disconnect();
-      mutations.disconnect();
+      mutations?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [compact, sides, previousId, nextId, expanded]);
