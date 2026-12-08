@@ -75,7 +75,7 @@ export function PluginMenu({
           <MenuItem onClick={() => setShowAccess(true)}>Review access</MenuItem>
           {plugin.manifest.updates &&
             plugin.updateSource &&
-            "repository" in plugin.updateSource && (
+            !("url" in plugin.updateSource) && (
               <MenuCheckboxItem
                 ref={updateChoice}
                 checked={
