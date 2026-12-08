@@ -16,7 +16,10 @@
 // A watch that delivers into a conversation adds to that conversation's
 // session, which this does not split by watch, so its wakes have no cost
 // here. Cost reads Usage's history, which can begin before the wake record;
-// `cost_turns` says how many turns the cost covers.
+// `cost_turns` says how many turns the cost covers. The read runs only when
+// one of the agent's one-off sessions in the week kept its turn's key, so
+// with Usage off, or a harness that keeps none, nothing is read; and the
+// tools wait for it at most `READ_TIMEOUT_MS`, whatever the harness does.
 import { loadPrices } from "../../bundled/usage/pricing";
 import {
   DEFAULT_DAYS,
@@ -26,6 +29,7 @@ import {
 } from "../../bundled/usage/stats";
 import type { AgentKey } from "./membership";
 import type { Agent, RegisteredAgentType } from "./service";
+import { STANDALONE_PREFIX } from "./standalone-sessions";
 import type { AgentStore } from "./store";
 
 /** The days the attention tools report: today and the six before it, from
@@ -105,7 +109,10 @@ export function attentionWakes(
       const at = began();
       if (at !== undefined) return at;
       const start = now();
-      await storage.set(beganKey(agent), String(start));
+      // Best effort: a read tool must not fail on a failed save.
+      await storage.set(beganKey(agent), String(start)).catch((error) => {
+        console.error("When wakes began was not recorded", error);
+      });
       return start;
     },
     /** How many wakes each watch slug had from `since` (milliseconds). */
@@ -156,6 +163,35 @@ export async function removeAttentionWakes(
       await storage.set(key, null);
 }
 
+/** Whether any of the agent's one-off sessions, of any type, that started
+ * from `since` kept the key of the turn that started it: only those can be
+ * priced by watch. */
+function keyedSince(storage: AgentStore, agent: AgentKey, since: number) {
+  const DAYS = /^[^:]+:([0-9a-f]+):(\d{1,9})$/;
+  for (const key of storage.keys()) {
+    if (!key.startsWith(STANDALONE_PREFIX)) continue;
+    const match = DAYS.exec(key.slice(STANDALONE_PREFIX.length));
+    if (!match || match[1] !== agent || (Number(match[2]) + 1) * DAY <= since)
+      continue;
+    try {
+      const stored = JSON.parse(storage.get(key) ?? "null") as {
+        sessions?: unknown;
+      } | null;
+      if (
+        Array.isArray(stored?.sessions) &&
+        stored.sessions.some(
+          (entry) =>
+            Array.isArray(entry) &&
+            Number(entry[1]) >= since &&
+            typeof entry[2] === "string",
+        )
+      )
+        return true;
+    } catch {}
+  }
+  return false;
+}
+
 /** The slug of the watch a standalone turn's key names: `watch/ID`,
  * `catch-up/ID`, `timer/ID` and `source/ID` are all watch `ID`. */
 const slugOf = (wake: string) => {
@@ -190,16 +226,30 @@ export async function attentionSpend(
     return result(
       "This agent's type reports no usage here, so cost is unknown.",
     );
+  // A turn can answer a day after it started.
+  if (!keyedSince(storage, key, start - DAY)) return result();
   let sessions: Awaited<ReturnType<NonNullable<RegisteredAgentType["usage"]>>>;
   try {
     // Usage's window, not just the week: a harness that shares one read
     // between concurrent callers keeps only what the first one asked for.
-    [sessions] = await Promise.all([
-      type.usage(agent, {
-        since: usageSince(lastDays(now, DEFAULT_DAYS)),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
+    const bounded = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(READ_TIMEOUT_MS),
+    ]);
+    // Not every harness stops when asked, so the wait ends here on its own.
+    [sessions] = await Promise.race([
+      Promise.all([
+        type.usage(agent, {
+          since: usageSince(lastDays(now, DEFAULT_DAYS)),
+          signal: bounded,
+        }),
+        loadPrices().catch(() => {}),
+      ]),
+      new Promise<never>((_, reject) => {
+        const stop = () => reject(bounded.reason);
+        if (bounded.aborted) stop();
+        else bounded.addEventListener("abort", stop, { once: true });
       }),
-      loadPrices().catch(() => {}),
     ]);
   } catch (error) {
     signal.throwIfAborted();

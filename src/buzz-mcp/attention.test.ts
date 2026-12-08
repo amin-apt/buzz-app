@@ -637,8 +637,8 @@ describe("the attention tools", () => {
         since: 1,
         wakes_since: 5,
         watches: {
-          "watch/asks": { wakes: 40, cost_usd: 1.5, cost_turns: 3 },
-          "watch/daily": { wakes: 2, cost_usd: 0.25, cost_turns: 2 },
+          "watch/asks": { wakes: 40, cost_usd: 1.504, cost_turns: 3 },
+          "watch/daily": { wakes: 2, cost_usd: 0.254, cost_turns: 2 },
           "watch/elsewhere": { wakes: 7 },
         },
         note: "Some cost is unknown.",
@@ -682,8 +682,9 @@ describe("the attention tools", () => {
       ["daily", { wakes: 2, cost_usd: 0.25, cost_turns: 2 }],
       ["quiet", { wakes: 0 }],
     ]);
+    // Summed before rounding: $1.758, not $1.50 + $0.25.
     expect(await call("interest_show", { id: "triage" })).toMatchObject({
-      last_7_days: { wakes: 42, cost_usd: 1.75, cost_turns: 5 },
+      last_7_days: { wakes: 42, cost_usd: 1.76, cost_turns: 5 },
     });
   });
 

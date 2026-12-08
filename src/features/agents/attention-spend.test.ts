@@ -8,6 +8,7 @@ import {
   WAKES_PREFIX,
 } from "./attention-spend";
 import type { Agent, RegisteredAgentType, SessionUsage } from "./service";
+import { standaloneSessions } from "./standalone-sessions";
 import { localStore } from "./store";
 
 const AGENT = "a".repeat(64);
@@ -102,6 +103,9 @@ it("costs the turns each watch ran on its own, under the watch they ran for", as
     "watch/delivered",
   ])
     await wakes.add(slug);
+  // The turns Usage kept the key of, as a runtime records them.
+  const kept = standaloneSessions(storage, "goose", AGENT, () => at);
+  await kept.add("s1", "watch/asks");
   const usage = vi.fn(async () => [
     // Usage's history began a day before wakes were recorded.
     session("s0", at - DAY, 2, "watch/asks"),
@@ -135,6 +139,10 @@ it("costs the turns each watch ran on its own, under the watch they ran for", as
 it("keeps the wakes when the cost read fails", async () => {
   const storage = memory();
   await attentionWakes(storage, AGENT, () => NOW).add("watch/asks");
+  await standaloneSessions(storage, "goose", AGENT, () => NOW).add(
+    "s1",
+    "watch/asks",
+  );
   const spend = await attentionSpend(
     storage,
     AGENT,
@@ -147,4 +155,69 @@ it("keeps the wakes when the cost read fails", async () => {
   );
   expect(spend.watches).toEqual({ "watch/asks": { wakes: 1 } });
   expect(spend.note).toContain("sessions.db is locked");
+});
+
+it("reads no cost when no turn in the week kept its watch", async () => {
+  const storage = memory();
+  await attentionWakes(storage, AGENT, () => NOW).add("watch/asks");
+  // Usage off: the session is kept without the key of the turn.
+  await standaloneSessions(storage, "goose", AGENT, () => NOW).add("s1");
+  // Kept with its key, but long before the week.
+  await standaloneSessions(storage, "goose", AGENT, () => NOW - 20 * DAY).add(
+    "s0",
+    "watch/asks",
+  );
+  const usage = vi.fn(async () => []);
+  const spend = await attentionSpend(
+    storage,
+    AGENT,
+    agent,
+    goose(usage),
+    new AbortController().signal,
+    NOW,
+  );
+  expect(usage).not.toHaveBeenCalled();
+  expect(spend.watches).toEqual({ "watch/asks": { wakes: 1 } });
+  expect(spend.note).toBeUndefined();
+});
+
+it("stops waiting for a read that never ends when the run ends", async () => {
+  const storage = memory();
+  await standaloneSessions(storage, "goose", AGENT, () => NOW).add(
+    "s1",
+    "watch/asks",
+  );
+  const run = new AbortController();
+  const spend = attentionSpend(
+    storage,
+    AGENT,
+    agent,
+    // A harness that ignores its signal.
+    goose(() => new Promise(() => {})),
+    run.signal,
+    NOW,
+  );
+  run.abort(new Error("ended"));
+  await expect(spend).rejects.toThrow("ended");
+});
+
+it("still reports when the start of counting cannot be saved", async () => {
+  const storage = memory();
+  const failing = {
+    ...storage,
+    keys: () => storage.keys(),
+    get: (key: string) => storage.get(key),
+    set: async () => {
+      throw new Error("disk full");
+    },
+  } as typeof storage;
+  const spend = await attentionSpend(
+    failing,
+    AGENT,
+    undefined,
+    undefined,
+    new AbortController().signal,
+    NOW,
+  );
+  expect(spend.watches).toEqual({});
 });
