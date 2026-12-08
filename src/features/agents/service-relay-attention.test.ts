@@ -1057,71 +1057,132 @@ it("removes a spent timer whose last task ran across the move to the community",
   );
 });
 
-it("removes a spent timer whose removal a move refused, once the move switches", async () => {
-  vi.useFakeTimers({ now: 1_000_000_000 });
-  const value = (v: unknown) => ({ value: v, modifiedAt: 1 });
-  const f = await relayAttentionSetup({
-    enabled: true,
-    device: {
-      "interest/default": {
-        slug: "interest/default",
-        ...value({ type: "interest", instructions: "Hi." }),
+it.each([
+  ["removes", "after a failed write is tried again"],
+  ["keeps", "saved again before the write is tried again"],
+  ["leaves", "when the community refuses the agent's write"],
+] as const)(
+  "%s a spent timer whose removal a move refused, %s",
+  async (mode, _when) => {
+    const saved = mode === "keeps";
+    vi.useFakeTimers({ now: 1_000_000_000 });
+    const value = (v: unknown) => ({ value: v, modifiedAt: 1 });
+    const storage = memoryStorage() as AgentStore;
+    const f = await relayAttentionSetup({
+      storage,
+      enabled: true,
+      device: {
+        "interest/default": {
+          slug: "interest/default",
+          ...value({ type: "interest", instructions: "Hi." }),
+        },
+        "watch/once": {
+          slug: "watch/once",
+          ...value({
+            type: "timer",
+            interest_id: "default",
+            prompt: "tick",
+            enabled: true,
+            interval_secs: 60,
+            armed_at: 1_000_000,
+            max_occurrences: 1,
+            expires_at: null,
+          }),
+        },
       },
-      "watch/once": {
-        slug: "watch/once",
-        ...value({
-          type: "timer",
-          interest_id: "default",
-          prompt: "tick",
-          enabled: true,
-          interval_secs: 60,
-          armed_at: 1_000_000,
-          max_occurrences: 1,
-          expires_at: null,
-        }),
-      },
-    },
-  });
-  // During its last task a move adds the agent, but Find doesn't show it
-  // yet, so the timer's removal at the task's end is refused.
-  const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
-  const real = find.getMockImplementation() as (
-    ...args: unknown[]
-  ) => Promise<{ members: readonly string[] }[]>;
-  f.run.mockImplementationOnce(async () => {
-    find.mockImplementation(async (...args: unknown[]) =>
-      (await real(...args)).map((channel) => ({
-        ...channel,
-        members: channel.members.filter((key) => key !== bot),
-      })),
-    );
-    await expect(f.service.migrateAttention(bot)).rejects.toThrow(
-      "The agent is not in its attention channel yet",
-    );
-  });
-  await vi.advanceTimersByTimeAsync(60_000);
-  const warn = vi.spyOn(console, "warn");
-  await vi.waitFor(() => expect(f.run).toHaveBeenCalled());
-  await vi.waitFor(async () => {
+    });
+    // During its last task a move adds the agent, but Find doesn't show it
+    // yet, so the timer's removal at the task's end is refused.
+    const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
+    const real = find.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ members: readonly string[] }[]>;
+    f.run.mockImplementationOnce(async () => {
+      find.mockImplementation(async (...args: unknown[]) =>
+        (await real(...args)).map((channel) => ({
+          ...channel,
+          members: channel.members.filter((key) => key !== bot),
+        })),
+      );
+      await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+        "The agent is not in its attention channel yet",
+      );
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const warn = vi.spyOn(console, "warn");
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalled());
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(warn).toHaveBeenCalledWith(
+        "Completed subscription was not removed",
+        expect.anything(),
+      );
+    });
+    expect(f.service.find(bot)?.attention["watch/once"]).toBeDefined();
+    find.mockImplementation(real);
+    // Its first try after the switch fails; it is tried again.
+    const publish = f.native.publish.getMockImplementation();
+    let failed = false;
+    let online = false;
+    let tries = 0;
+    f.native.publish.mockImplementation(async (member, template) => {
+      if (template.kind === 45010 && !online) {
+        failed = true;
+        tries++;
+        throw new Error(
+          mode === "leaves"
+            ? "The community refused the agent event: restricted: guest"
+            : "The community refused the agent event: offline",
+        );
+      }
+      return publish?.(member, template) as never;
+    });
+    await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+      migrated: true,
+    });
+    await vi.waitFor(() => expect(failed).toBe(true));
+    const d = await attentionD(f.home, "watch/once");
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(warn).toHaveBeenCalledWith(
-      "Completed subscription was not removed",
-      expect.anything(),
-    );
-  });
-  expect(f.service.find(bot)?.attention["watch/once"]).toBeDefined();
-  find.mockImplementation(real);
-  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
-    migrated: true,
-  });
-  const d = await attentionD(f.home, "watch/once");
-  await vi.waitFor(() =>
-    expect(f.heads.get(d)?.tags).toEqual(
+    expect(f.heads.get(d)?.tags).not.toEqual(
       expect.arrayContaining([["op", "delete"]]),
-    ),
-  );
-  expect(f.service.find(bot)?.attention["watch/once"]).toBeUndefined();
-});
+    );
+    // Saved again with the same value: a new registration, kept.
+    const again = f.heads.get(d);
+    if (saved)
+      await f.seed("watch/once", {
+        type: "timer",
+        interest_id: "default",
+        prompt: "tick",
+        enabled: true,
+        interval_secs: 60,
+        armed_at: 1_000_000,
+        max_occurrences: 1,
+        expires_at: null,
+      });
+    online = mode !== "leaves";
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(async () =>
+      expect(
+        JSON.parse((await storage.get(`buzz.agent.v1:${bot}`)) ?? "{}"),
+      ).not.toHaveProperty("attentionRefused"),
+    );
+    if (mode === "leaves") {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tries).toBe(1);
+      expect(f.heads.get(d)?.id).toBe(again?.id);
+    } else if (saved) {
+      expect(f.heads.get(d)?.id).not.toBe(again?.id);
+      expect(f.heads.get(d)?.tags).not.toEqual(
+        expect.arrayContaining([["op", "delete"]]),
+      );
+    } else {
+      expect(f.heads.get(d)?.tags).toEqual(
+        expect.arrayContaining([["op", "delete"]]),
+      );
+      expect(f.service.find(bot)?.attention["watch/once"]).toBeUndefined();
+    }
+  },
+);
 
 it("keeps a relay agent's timer that its owner saved again during its last task", async () => {
   vi.useFakeTimers({ now: 1_000_000_000 });
@@ -2080,15 +2141,29 @@ it("refuses an edit here between a move's add and its switch, then switches to w
   expect(f.live()).toHaveLength(0);
 });
 
-it("takes edits here again once Find shows an add whose answer was lost never landed", async () => {
+it("keeps refusing edits when a retry's add fails behind an earlier add whose result is unknown", async () => {
   const f = await relayAttentionSetup({ device: deviceHere() });
+  // The first add's answer is lost; it did not apply yet.
   f.uncertain();
   await expect(f.service.migrateAttention(bot)).rejects.toThrow(
     "Buzz couldn't confirm the agent joined its attention channel",
   );
   expect(f.roster()).toEqual([viewer]);
-  await f.service.save(bot, { attention: { "interest/default": null } });
-  expect(f.service.find(bot)?.attention["interest/default"]).toBeUndefined();
+  await expect(
+    f.service.save(bot, { attention: { "interest/default": null } }),
+  ).rejects.toThrow("Try again once the move finishes");
+  // The retry's add is fenced by the first, so it can't publish.
+  const admin = f.session.memberAdministration as {
+    run: (...args: unknown[]) => Promise<void>;
+  };
+  admin.run = async () => {
+    throw new Error("An earlier change may have taken effect");
+  };
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow();
+  await expect(
+    f.service.save(bot, { attention: { "interest/default": null } }),
+  ).rejects.toThrow("Try again once the move finishes");
+  expect(f.service.find(bot)?.attention["interest/default"]).toBeDefined();
 });
 
 it("takes edits here again after an add that failed", async () => {

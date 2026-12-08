@@ -191,6 +191,11 @@ export type AgentRecord = Readonly<{
    * Until then its attention takes no edits here: the community's copy may
    * already be the one that counts. */
   attentionJoining?: string;
+  /** Runtime removals a move refused (a source that completed, a timer
+   * that ran out), by slug: until the switch, the value each removed; after
+   * it, the head the move wrote for that value. Each is made in its
+   * community at that head only, and kept until it lands or is refused. */
+  attentionRefused?: Readonly<Record<string, string>>;
 }>;
 type Stored = { version: 1; agents: Record<string, AgentRecord> };
 
@@ -426,6 +431,11 @@ function readRecord(
       : typeof record.attentionJoining === "string"
         ? { attentionJoining: record.attentionJoining }
         : {}),
+    ...(record.attentionRefused &&
+    typeof record.attentionRefused === "object" &&
+    Object.values(record.attentionRefused).every((v) => typeof v === "string")
+      ? { attentionRefused: record.attentionRefused }
+      : {}),
   };
 }
 

@@ -91,7 +91,11 @@ import {
   teamSources,
 } from "./team-config";
 import type { TeamResult, TeamSent } from "./team-ops";
-import type { Expected, SnapshotRead } from "./agent-config-artifacts";
+import {
+  type Expected,
+  refusal,
+  type SnapshotRead,
+} from "./agent-config-artifacts";
 import type { revertTemplate, SettingsCheck } from "./agent-config-history";
 import type { RevertOutcome } from "./AgentConfigHistory";
 import { PanelSubview } from "../panels/PanelSubview";
@@ -3150,6 +3154,10 @@ export class AgentsService extends Service implements Agents {
   /** Agents whose last move to the community stopped, until a change to
    * their attention here tries again. */
   private readonly attentionStopped = new Set<AgentKey>();
+  /** Agents whose refused removals are being made in their community. */
+  private readonly attentionReplaying = new Map<AgentKey, Promise<void>>();
+  /** When each agent's refused removals may be tried again after one failed. */
+  private readonly attentionReplayAt = new Map<AgentKey, number>();
   /** By agent: the set its move wrote and read back, which its relay
    * attention runs until its own first sync. */
   private readonly attentionVerified = new Map<AgentKey, AttentionSet>();
@@ -8646,6 +8654,7 @@ export class AgentsService extends Service implements Agents {
           attentionEnabled: ___,
           attentionStorage: ____,
           attentionJoining: _____,
+          attentionRefused: ______,
           ...rest
         } = saved;
         return { ...rest, attention: {} };
@@ -9620,6 +9629,20 @@ export class AgentsService extends Service implements Agents {
             JSON.stringify(canonical(base.skipped ?? {})) !==
               JSON.stringify(canonical(next.skipped ?? {})))
         ) {
+          // A runtime removal is kept, to be made in its community once the
+          // agent switches.
+          const object = revision && base.attention[revision.slug];
+          if (object && !next.attention[revision.slug]) {
+            const refused = {
+              ...base,
+              attentionRefused: {
+                ...base.attentionRefused,
+                [revision.slug]: valueSignature(object.value),
+              },
+            };
+            await this.commit(key, base, refused);
+            this.update();
+          }
           this.attentionStopped.delete(key);
           this.attentionMoves.delete(key);
           queueMicrotask(() => this.moveAttention(this.state.running));
@@ -9963,6 +9986,11 @@ export class AgentsService extends Service implements Agents {
     if (!(this.ctx.pluginStatus.settled?.() ?? true)) return;
     if (!this.attentionShown()) return;
     for (const agent of running) {
+      if (
+        agent.attentionStorage === "relay" &&
+        this.records[agent.key]?.attentionRefused
+      )
+        this.replayRefused(agent.key);
       const binding = this.bindingOf(agent);
       const { session } = binding ?? {};
       if (
@@ -10079,6 +10107,68 @@ export class AgentsService extends Service implements Agents {
     };
     const saved = await this.storage.read(recordKey(key));
     return attentionOf(saved) !== attentionOf(this.storage.get(recordKey(key)));
+  }
+  /** Makes in its community the runtime removals its move refused, each
+   * while the value there is the one it removed; one that fails is tried
+   * again on the next update. */
+  private replayRefused(key: AgentKey) {
+    if (this.attentionReplaying.has(key)) return;
+    if (Date.now() < (this.attentionReplayAt.get(key) ?? 0)) return;
+    const refused = this.records[key]?.attentionRefused;
+    if (!refused || this.records[key]?.attentionStorage !== "relay") return;
+    const replay = (async () => {
+      const settled: string[] = [];
+      for (const [slug, head] of Object.entries(refused)) {
+        try {
+          // Only at the head the move wrote for it: another head there is
+          // another registration, which keeps it.
+          await this.change(
+            key,
+            (record) =>
+              record?.attention[slug]
+                ? setAttention(record, slug, null)
+                : (record ?? null),
+            undefined,
+            "agent",
+            false,
+            { slug, head },
+          );
+          settled.push(slug);
+        } catch (error) {
+          // The community refused it (the agent may not write there now):
+          // trying again changes nothing.
+          if (settledRefusal(error)) {
+            settled.push(slug);
+            console.warn(
+              "The community refused a removal the move refused",
+              error,
+            );
+            continue;
+          }
+          this.attentionReplayAt.set(key, Date.now() + 60_000);
+          setTimeout(() => this.replayRefused(key), 60_000);
+          console.warn("A removal the move refused was not made yet", error);
+        }
+      }
+      if (!settled.length) return;
+      await this.change(key, async (record) => {
+        if (!record?.attentionRefused) return record ?? null;
+        const left = Object.fromEntries(
+          Object.entries(record.attentionRefused).filter(
+            ([slug]) => !settled.includes(slug),
+          ),
+        );
+        const { attentionRefused: _, ...rest } = record;
+        return Object.keys(left).length
+          ? { ...rest, attentionRefused: left }
+          : rest;
+      });
+    })()
+      .catch((error) =>
+        console.warn("A removal the move refused was not saved", error),
+      )
+      .finally(() => this.attentionReplaying.delete(key));
+    this.attentionReplaying.set(key, replay);
   }
   /** Moves the agent's attention from this device to its community (NIP-AP
    * "Turning relay storage on"). While the agent is not in its channel,
@@ -10238,24 +10328,14 @@ export class AgentsService extends Service implements Agents {
         agentSubject(identity.pubkey),
         controller.signal,
       );
-      if (
-        joined?.id !== channel ||
-        !joined.members?.includes(identity.pubkey)
-      ) {
-        if (added.status !== "uncertain")
-          throw new Error("The agent is not in its attention channel yet");
-        // Find, read after the add's answer was lost, shows it didn't land:
-        // edits here count again.
-        await this.changeNow(key, async (current) => {
-          if (!current) return null;
-          if (current.attentionJoining !== channel) return current;
-          const { attentionJoining: _, ...rest } = current;
-          return rest;
-        });
+      // Find can miss an add that landed, so one whose answer was lost keeps
+      // the mark: edits here stay refused until a try settles it.
+      if (joined?.id !== channel || !joined.members?.includes(identity.pubkey))
         throw new Error(
-          "Buzz couldn't confirm the agent joined its attention channel; it tries again after Buzz restarts",
+          added.status === "uncertain"
+            ? "Buzz couldn't confirm the agent joined its attention channel; it tries again after Buzz restarts"
+            : "The agent is not in its attention channel yet",
         );
-      }
     }
     // What the switch keeps from the community and drops from here.
     const result: AttentionMigration = {
@@ -10290,18 +10370,31 @@ export class AgentsService extends Service implements Agents {
         ),
       );
       const { attentionJoining: _, ...moved } = mirrored(current, back);
-      return { ...moved, attentionStorage: "relay" };
-    });
-    // A source that completed or a timer that ran out while its removal was
-    // refused (between the add and the switch) is removed now.
-    void Promise.resolve()
-      .then(() => runnersOf(this).removeFinished(key))
-      .catch((error) =>
-        console.warn(
-          "Finished attention was not removed after the move",
-          error,
+      // A refused removal is kept as the head the move wrote for it, while
+      // the community holds the value it removed; it is made only there.
+      const heads = headIds(back);
+      const refused = Object.fromEntries(
+        Object.entries(current.attentionRefused ?? {}).flatMap(
+          ([slug, signature]) => {
+            const object = moved.attention[slug];
+            const head = heads[slug];
+            return object &&
+              head &&
+              !differs.has(slug) &&
+              valueSignature(object.value) === signature
+              ? [[slug, head]]
+              : [];
+          },
         ),
       );
+      const { attentionRefused: __, ...switched } = moved;
+      return {
+        ...switched,
+        ...(Object.keys(refused).length && { attentionRefused: refused }),
+        attentionStorage: "relay",
+      };
+    });
+    queueMicrotask(() => this.replayRefused(key));
     return result;
   }
   private async ensureAttention(
@@ -11642,6 +11735,20 @@ const MOVING = "This team is moving to its community; try again shortly";
 class TeamConflict extends Error {}
 /** A move of an agent this owner has no NIP-OA proof for. */
 class NotOwned extends Error {}
+/** Whether a removal's failure is final, so trying again changes nothing:
+ * its head moved (another registration), or the community refused it for
+ * good. A rate limit or unfinished auth passes, so those are tried again. */
+const settledRefusal = (error: unknown) => {
+  if (error instanceof AttentionError) return error.code === "conflict";
+  const reason = /was not removed: (.*)$/s.exec(
+    error instanceof Error ? error.message : "",
+  )?.[1];
+  if (!reason || /^auth-required:/.test(reason)) return false;
+  const kind = refusal(reason);
+  return kind !== "rate-limited" && kind !== "unknown";
+};
+/** A value's identity, whatever order its keys were saved in. */
+const valueSignature = (value: unknown) => JSON.stringify(canonical(value));
 /** A move whose set changed here before it switched. */
 class ChangedHere extends Error {}
 /** Each slug's head id in `set`. */

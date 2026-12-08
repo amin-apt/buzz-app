@@ -933,3 +933,16 @@ it("keeps the channel a move is adding the agent to, until it switches", async (
   });
   expect(readRecords(storage)[pubkey]).not.toHaveProperty("attentionJoining");
 });
+
+it("keeps the removals a move refused until they land", async () => {
+  const storage = memoryStorage();
+  const attentionRefused = { "watch/once": '{"type":"timer"}' };
+  await writeRecord(storage, {
+    ...record,
+    attentionStorage: "relay",
+    attentionRefused,
+  });
+  expect(readRecords(storage)[pubkey]?.attentionRefused).toEqual(
+    attentionRefused,
+  );
+});
