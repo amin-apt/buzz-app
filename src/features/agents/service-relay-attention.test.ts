@@ -1447,38 +1447,73 @@ it("adopts the community's set once the agent is in its channel, writing nothing
   expect(f.service.find(bot)?.skipped).toEqual({});
 });
 
-it("makes a channel its agent isn't in this device's set, whatever was left there", async () => {
+it("writes this device's set into a channel its agent isn't in, removing nothing there", async () => {
   const theirs = { type: "interest", instructions: "Theirs." } as const;
-  const cases: ((f: Setup) => Promise<void>)[] = [
-    // Another device's or an earlier try's writes, part way there.
-    (f) => f.seed("interest/default", theirs),
-    (f) => f.seed("interest/theirs", theirs),
-    (f) =>
-      f.seed("interest/bad", {
-        type: "interest",
-        instructions: "",
-      } as AttentionValue),
+  const cases: [
+    Record<string, unknown>,
+    (f: Setup) => Promise<void>,
+    string[],
+    object,
+  ][] = [
+    // Another device's or an earlier try's write: this device's value wins.
+    [
+      deviceHere(),
+      (f) => f.seed("interest/default", theirs),
+      ["interest/default"],
+      {},
+    ],
     // Removed there before the agent could read it: this device's comes back.
-    async (f) => {
-      await f.seed("interest/default", theirs);
-      await f.seed("interest/default", null);
-    },
+    [
+      deviceHere(),
+      async (f) => {
+        await f.seed("interest/default", theirs);
+        await f.seed("interest/default", null);
+      },
+      ["interest/default"],
+      {},
+    ],
+    // What only the community holds stays, and the switch keeps it.
+    [
+      deviceHere(),
+      (f) => f.seed("interest/theirs", theirs),
+      ["interest/default", "interest/theirs"],
+      { extra: ["interest/theirs"] },
+    ],
+    // A record it can't read stays, for its owner to fix or remove.
+    [
+      deviceHere(),
+      (f) =>
+        f.seed("interest/bad", {
+          type: "interest",
+          instructions: "",
+        } as AttentionValue),
+      ["interest/default"],
+      { skipped: ["interest/bad"] },
+    ],
+    // Taken out of its channel and added again, with nothing here: the
+    // community's records are all kept.
+    [{}, (f) => f.seed("interest/theirs", theirs), ["interest/theirs"], {}],
   ];
-  for (const seed of cases) {
-    const f = await relayAttentionSetup({ device: deviceHere() });
+  for (const [device, seed, kept, found] of cases) {
+    const f = await relayAttentionSetup({ device });
     await seed(f);
+    const before = f.ownerWrites.length;
     await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
       migrated: true,
       different: [],
-      extra: [],
-      skipped: [],
+      ...found,
     });
+    const ops = f.ownerWrites
+      .slice(before)
+      .map((event) => event.tags.find((t) => t[0] === "op")?.[1]);
+    expect(ops).not.toContain("delete");
     const agent = f.service.find(bot);
     expect(agent?.attentionStorage).toBe("relay");
-    expect(Object.keys(agent?.attention ?? {})).toEqual(["interest/default"]);
-    expect(agent?.attention["interest/default"]?.value).toMatchObject({
-      instructions: "Here.",
-    });
+    expect(Object.keys(agent?.attention ?? {}).sort()).toEqual(kept);
+    if (kept.includes("interest/default"))
+      expect(agent?.attention["interest/default"]?.value).toMatchObject({
+        instructions: "Here.",
+      });
     expect(f.roster()).toEqual([viewer, bot]);
   }
 });
@@ -1562,6 +1597,36 @@ it("moves a local agent's attention by itself once startup is over, once per con
   o.recover();
   await vi.waitFor(() =>
     expect(o.service.find(bot)?.attentionStorage).toBe("relay"),
+  );
+  // A reconnect while a move is in flight gets a move of its own once that
+  // one stops.
+  const r = await relayAttentionSetup({ device: deviceHere() });
+  const writer = r.session.configArtifactWriter as unknown as {
+    publish(event: RelayEvent): Promise<void>;
+  };
+  const publish = writer.publish.bind(writer);
+  let offline = true;
+  let fail = () => {};
+  let sent = 0;
+  writer.publish = (event) => {
+    sent++;
+    if (!offline) return publish(event);
+    if (sent > 1) return Promise.reject(new Error("offline"));
+    return new Promise((_, reject) => {
+      fail = () => reject(new Error("offline"));
+    });
+  };
+  // Back online once the first move has stopped.
+  warn.mockImplementation((message) => {
+    if (String(message).includes("attention stays on this device"))
+      offline = false;
+  });
+  r.settleStartup();
+  await vi.waitFor(() => expect(sent).toBe(1));
+  r.recover();
+  fail();
+  await vi.waitFor(() =>
+    expect(r.service.find(bot)?.attentionStorage).toBe("relay"),
   );
 });
 
@@ -1905,39 +1970,31 @@ const afterFirstWrite = (
   };
 };
 
-it("switches nothing when another writer changes the set during the move", async () => {
-  const cases: ((f: Setup) => Promise<void>)[] = [
-    (f) =>
-      f.seed("interest/default", { type: "interest", instructions: "Theirs." }),
-    (f) =>
-      f.seed("interest/added", { type: "interest", instructions: "Added." }),
-    (f) =>
-      f.seed("interest/bad", {
-        type: "interest",
-        instructions: "",
-      } as AttentionValue),
-  ];
-  for (const after of cases) {
-    const f = await relayAttentionSetup({ device: deviceHere() });
-    afterFirstWrite(f, () => after(f));
-    await expect(f.service.migrateAttention(bot)).rejects.toThrow(
-      "its community's copy changed during the move",
-    );
-    expect(f.ownerWrites).toHaveLength(1);
-    expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
-    expect(f.roster()).toEqual([viewer]);
-  }
+it("switches nothing when another writer changes this device's objects during the move", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  afterFirstWrite(f, () =>
+    f.seed("interest/default", { type: "interest", instructions: "Theirs." }),
+  );
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+    "its community's copy changed during the move",
+  );
+  expect(f.ownerWrites).toHaveLength(1);
+  expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
+  expect(f.roster()).toEqual([viewer]);
 });
 
 it("finishes a switch that stopped after its add, keeping edits made here since", async () => {
+  const interest = (slug: string, instructions: string) => ({
+    slug,
+    value: { type: "interest", instructions },
+    modifiedAt: 1,
+  });
   const f = await relayAttentionSetup({
     device: {
       ...deviceHere(),
-      "interest/other": {
-        slug: "interest/other",
-        value: { type: "interest", instructions: "Other." },
-        modifiedAt: 1,
-      },
+      "interest/other": interest("interest/other", "Other."),
+      "interest/gone": interest("interest/gone", "Gone."),
+      "interest/named": interest("interest/named", "Named."),
     },
   });
   // The add is confirmed, but the roster Find reads does not show the agent.
@@ -1956,12 +2013,19 @@ it("finishes a switch that stopped after its add, keeping edits made here since"
   );
   expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
   find.mockImplementation(real);
-  // Edited here since, and one record changed in the community too.
+  // Edited and removed here since; there, one record changed and a watch
+  // now names an Interest removed here.
   await f.seed("interest/other", { type: "interest", instructions: "There." });
+  await f.seed("watch/named", {
+    ...chat["watch/chat"],
+    interest_id: "named",
+  } as AttentionValue);
   await f.service.save(bot, {
     attention: {
       "interest/default": { type: "interest", instructions: "Edited." },
       "interest/other": { type: "interest", instructions: "Edited." },
+      "interest/gone": null,
+      "interest/named": null,
     },
   });
   await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
@@ -1976,6 +2040,10 @@ it("finishes a switch that stopped after its add, keeping edits made here since"
   expect(attention?.["interest/other"]?.value).toMatchObject({
     instructions: "There.",
   });
+  // A removal here applies, but not of an Interest a watch there names.
+  expect(attention?.["interest/gone"]).toBeUndefined();
+  expect(attention?.["interest/named"]).toBeDefined();
+  expect(attention?.["watch/named"]).toBeDefined();
 });
 
 it("a repeated move of an agent already moved leaves its channel's roster alone", async () => {

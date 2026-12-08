@@ -9935,6 +9935,10 @@ export class AgentsService extends Service implements Agents {
         (this.attentionMoves.get(agent.key)?.binding === binding &&
           this.attentionMoves.get(agent.key)?.epoch ===
             binding.connection.epoch) ||
+        // A move in flight keeps its own attempt, so one that stops after a
+        // reconnect is tried again on the new connection (its stop updates
+        // the agents, which comes back here).
+        this.attentionMoving.has(agent.key) ||
         // A community that can't store attention keeps it here, quietly.
         !session.artifactSync ||
         (session.artifactSyncMaxEvents ?? 0) < HEAD_LIMIT ||
@@ -9942,12 +9946,19 @@ export class AgentsService extends Service implements Agents {
       )
         continue;
       // Each agent on the relay holds one of the session's sync views, and
-      // a move and every relay write need a fresh one: a move that would
-      // leave no room keeps its attention here.
-      const held = [...this.relayAttention.values()].filter(
-        (entry) => entry.binding.session === session,
-      ).length;
-      if (held + 2 > ARTIFACT_SYNC_MAX_VIEWS) {
+      // so will each move in flight; config sync holds one more, and a move
+      // and every relay write need a fresh one. A move that would leave no
+      // room keeps its attention here.
+      const held =
+        [...this.relayAttention.values()].filter(
+          (entry) => entry.binding.session === session,
+        ).length +
+        running.filter(
+          (other) =>
+            this.attentionMoving.has(other.key) &&
+            this.bindingOf(other)?.session === session,
+        ).length;
+      if (held + 3 > ARTIFACT_SYNC_MAX_VIEWS) {
         this.attentionMoves.set(agent.key, {
           binding,
           epoch: binding.connection.epoch,
@@ -9956,6 +9967,8 @@ export class AgentsService extends Service implements Agents {
           agent.key,
           "Not moved to its community: too many agents keep their attention on this community",
         );
+        this.update();
+        this.notify();
         continue;
       }
       const attempt = { binding, epoch: binding.connection.epoch };
@@ -10026,14 +10039,14 @@ export class AgentsService extends Service implements Agents {
     const saved = await this.storage.read(recordKey(key));
     return attentionOf(saved) !== attentionOf(this.storage.get(recordKey(key)));
   }
-  /** Moves the agent's attention from this device to its community, without
-   * overwriting or removing anything there (NIP-AP "Turning relay storage
-   * on"). It writes only to a community that holds none of the agent's
-   * attention, or finishes this device's own move that stopped part way,
-   * and reads the set back. A community that holds anything else, before or
-   * during the move, keeps it: the agent switches to the community's set and
-   * this device's differences are dropped, which the result lists. Its
-   * timers keep running from this device's set until the switch. */
+  /** Moves the agent's attention from this device to its community (NIP-AP
+   * "Turning relay storage on"). While the agent is not in its channel, it
+   * writes this device's objects there, removes nothing, reads the set back,
+   * adds the agent and switches, keeping what only the community holds. Once
+   * the agent is in it, a move finished: the agent switches to the
+   * community's set, or finishes this device's own switch that stopped after
+   * the add. The result lists what differed. Its timers keep running from
+   * this device's set until the switch. */
   migrateAttention(key: AgentKey): Promise<AttentionMigration> {
     const moving = this.attentionMoving.get(key);
     if (moving) return moving;
@@ -10140,8 +10153,9 @@ export class AgentsService extends Service implements Agents {
           `Fix or remove its unreadable attention first: ${unreadable.join(", ")}`,
         );
       // Nothing reads a channel its agent is not in (Reading attention,
-      // Find), so the move makes it this device's set, whatever an earlier
-      // try or another device left there.
+      // Find), so the move writes this device's objects over whatever an
+      // earlier try or another device left there. It removes nothing: what
+      // only the community holds stays, and the switch keeps it.
       const writes = stagingWrites(attention, back);
       if (writes.length) {
         await publish(back, writes);
@@ -10149,7 +10163,7 @@ export class AgentsService extends Service implements Agents {
       }
       // Another writer changed the set meanwhile: nothing switches, and the
       // next try writes it again.
-      if (!compareAttention(attention, back).migrated)
+      if (compareAttention(attention, back).different.length)
         throw new Error(
           "its community's copy changed during the move; it tries again when its community reconnects or after an edit here",
         );

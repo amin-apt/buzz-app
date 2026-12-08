@@ -670,59 +670,71 @@ export type AttentionMigration = Readonly<{
   skipped: readonly string[];
 }>;
 
-/** What makes `set`, the set of an attention channel the agent is not in
- * (Turning relay storage on, step 2), equal to `attention`. Nothing reads a
- * channel its agent is not in, so the move writes whatever it takes: what the
- * community lacks or holds another value of, and the removal of anything else
- * there, records it can't read included, but an Interest a watch here names. */
+/** What writes `attention` into `set`, the set of an attention channel the
+ * agent is not in (Turning relay storage on, step 2): each local object the
+ * community lacks or holds another value of. It removes nothing: what only
+ * the community holds, records it can't read included, stays its owner's,
+ * and the switch keeps it. */
 export function stagingWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
 ): AttentionEdit[] {
   const found = compareAttention(attention, set);
-  const named = namedInterests(attention);
-  return ordered(attention, found, [
-    ...found.different,
-    ...found.extra.filter((slug) => !named.has(slug)),
-    ...found.skipped,
-  ]);
+  return ordered(attention, staying(attention, set, []), found.different);
 }
 
 /** What finishes this device's switch that stopped after the agent was added
  * to its channel: a three-way merge of `attention` into `set`, from the set
  * this device read back before the add (`base`, each slug's head id). A slug
- * changed here since is written only while the community still holds the
- * head `base` saw; another writer's change since wins. */
+ * changed or removed here since is written only while the community still
+ * holds the head `base` saw; another writer's change since wins. An Interest
+ * a watch still names, here or there, stays (NIP-AP Limits). */
 export function resumeWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
   base: Readonly<Record<string, string>>,
 ): AttentionEdit[] {
   const found = compareAttention(attention, set);
-  const named = namedInterests(attention);
   const unchanged = (slug: string) => set.heads[slug]?.id === base[slug];
-  return ordered(
-    attention,
-    found,
-    [
-      ...found.different,
-      ...found.extra.filter((slug) => !named.has(slug)),
-    ].filter(unchanged),
-  );
+  const removing = found.extra.filter(unchanged);
+  // Only an Interest can be named, and keeping one names nothing more.
+  const named = namedInterests({
+    ...staying(attention, set, removing),
+    ...attention,
+  });
+  const removals = removing.filter((slug) => !named.has(slug));
+  return ordered(attention, staying(attention, set, removals), [
+    ...found.different.filter(unchanged),
+    ...removals,
+  ]);
 }
 
+/** The community's objects that stay after a move: those `attention` has no
+ * object for, but `removed`. */
+const staying = (
+  attention: AgentRecord["attention"],
+  set: AttentionSet,
+  removed: readonly string[],
+): AgentRecord["attention"] =>
+  Object.fromEntries(
+    Object.entries(set.attention).filter(
+      ([slug]) => !attention[slug] && !removed.includes(slug),
+    ),
+  );
+
 /** The writes for `slugs`, each to its value in `attention` or a removal,
- * after a check that the community stays within its limits. */
+ * after a check that the community stays within its limits with `kept`, the
+ * community's objects that stay. */
 function ordered(
   attention: AgentRecord["attention"],
-  found: AttentionMigration,
+  kept: AgentRecord["attention"],
   slugs: readonly string[],
 ): AttentionEdit[] {
   // A writer refuses a change over a limit (NIP-AP Limits): count what the
   // community holds once the move is done, before anything is written.
   const counts = { Interests: 0, watches: 0 };
-  for (const { value } of Object.values(attention)) counts[group(value)]++;
-  counts.Interests += found.kept.length;
+  for (const { value } of [...Object.values(attention), ...Object.values(kept)])
+    counts[group(value)]++;
   for (const [kind, count] of Object.entries(counts))
     if (count > OBJECT_LIMIT)
       throw new AttentionError(
