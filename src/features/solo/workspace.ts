@@ -9,6 +9,7 @@ import {
 import { splitPartition } from "../relay/partition";
 import { readView, writeView } from "../../shared/view-state";
 import type { RelaySession } from "../relay/session";
+import { ChannelCreationError } from "../channel-templates/errors";
 
 export type Workspace = {
   folders: string[];
@@ -363,11 +364,13 @@ export async function loadWorkspaceDefaults(
   const store = session.sidebarPreferences;
   await store.refresh();
   const preferences = store.snapshot();
-  if (
-    !store.writable ||
-    !preferences.data?.sections.some((project) => project.id === projectId)
-  )
+  if (!store.writable || preferences.status !== "ready" || preferences.cached)
     throw new Error(
+      "This workspace is unavailable. Refresh workspaces before starting a chat.",
+    );
+  if (!preferences.data?.sections.some((project) => project.id === projectId))
+    throw new ChannelCreationError(
+      "section_not_found",
       "This workspace is unavailable. Refresh workspaces before starting a chat.",
     );
   await session.channelKit.refresh();
@@ -415,7 +418,7 @@ export function channelDefaults(
  * (archived, being deleted, or outside this community) is skipped and the
  * create goes on. One not yet checked is neither added nor skipped: the
  * create waits for a complete read. */
-async function availableDefaults(
+export async function availableDefaults(
   session: RelaySession,
   agents: readonly string[],
   starting: string,
@@ -479,11 +482,17 @@ export async function loadChatSetup(
 export async function loadChannelSetup(
   session: RelaySession,
   projectId: string,
-): Promise<{ canvas: string; agents: string[]; skipped: string[] }> {
+): Promise<{
+  templateId: string;
+  canvas: string;
+  agents: string[];
+  skipped: string[];
+}> {
   const { template, entries } = await loadWorkspaceDefaults(session, projectId);
-  if (!template) return { canvas: "", agents: [], skipped: [] };
+  if (!template) return { templateId: "", canvas: "", agents: [], skipped: [] };
   const defaults = channelDefaults(template, entries);
   return {
+    templateId: defaults.id,
     canvas: defaults.canvas,
     ...(await availableDefaults(
       session,

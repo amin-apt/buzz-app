@@ -5897,7 +5897,7 @@ export class AgentsService extends Service implements Agents {
   private localCache:
     | {
         identities: readonly AgentIdentity[];
-        state: Pick<AgentsSnapshot, "status" | "error">;
+        state: Pick<AgentsSnapshot, "status" | "error" | "teams">;
         bindings: number;
         remote: ReadonlySet<AgentKey>;
         hosted: readonly Agent[];
@@ -5927,7 +5927,8 @@ export class AgentsService extends Service implements Agents {
       cached.hosted.length === hosted.length &&
       hosted.every((agent, index) => agent === cached.hosted[index]) &&
       cached.state.status === state.status &&
-      cached.state.error === state.error;
+      cached.state.error === state.error &&
+      cached.state.teams === state.teams;
     // Reread each agent's binding only after one may have changed.
     const bindings = this.executions.bindingChanges();
     if (unchanged && cached.bindings === bindings) return cached.value;
@@ -5976,6 +5977,15 @@ export class AgentsService extends Service implements Agents {
                   runtime: type,
                   ...(picture ? { picture } : {}),
                 }),
+              ),
+            ),
+          }
+        : {}),
+      ...(state.status === "ready"
+        ? {
+            teams: freezeArray(
+              state.teams.map(({ id, members }) =>
+                Object.freeze({ id, members }),
               ),
             ),
           }

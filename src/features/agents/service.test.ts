@@ -9925,6 +9925,7 @@ it("reads the list again on refresh and clears the error a failed read left", as
         type: "example/echo",
       },
     ],
+    teams: [],
   });
   expect(service.snapshot().error).toBeUndefined();
 });

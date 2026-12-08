@@ -24,6 +24,11 @@ import {
 } from "../channel-templates/model";
 import { projectTemplateId, templateEntry } from "../solo/workspace";
 import { createChannelKit } from "../channel-templates/capability";
+import { channelTemplates } from "../channel-templates/local";
+import {
+  namedSetup,
+  type ChannelCreationNames,
+} from "../channel-templates/named";
 import {
   createChannelSetup,
   setupWork,
@@ -2694,8 +2699,51 @@ export function createRelaySession(
     unconfirmed = undefined;
     if (attempt) void writes?.outbox.dismiss(attempt.operation).catch(() => {});
   };
+  // Identical concurrent requests by name share one resolution and create.
+  const naming = new Map<string, Promise<string>>();
+  let templateNames: {
+    from?: ReturnType<typeof channelTemplates.snapshot>;
+    value: readonly Readonly<{ id: string; name: string }>[];
+  } = { value: freezeArray([]) };
+  const createNamed = (input: ChannelCreationInput & ChannelCreationNames) => {
+    const { section, template, ...rest } = input;
+    if (rest.setup)
+      throw new Error("Pass setup, or section and template, not both.");
+    if (!channelSetup)
+      throw new Error("Template setup is unavailable on this host");
+    const key = JSON.stringify(input);
+    let pending = naming.get(key);
+    if (!pending) {
+      pending = (async () =>
+        channelCreation.create({
+          ...rest,
+          setup: await namedSetup(session, options.agentChoices, {
+            section,
+            template,
+          }),
+        }))().finally(() => naming.delete(key));
+      naming.set(key, pending);
+    }
+    return pending;
+  };
   const channelCreation = Object.freeze({
     available: channelWrites.available,
+    /** Whether `create` takes `section` and `template`. */
+    ...(channelSetup ? { supportsSectionAndTemplate: true as const } : {}),
+    /** The owner's channel templates on this device, for choosing one. */
+    templates: () => {
+      const saved = channelTemplates.snapshot();
+      if (templateNames.from !== saved)
+        templateNames = {
+          from: saved,
+          value: freezeArray(
+            saved.map(({ id, name }) => Object.freeze({ id, name })),
+          ),
+        };
+      return templateNames.value;
+    },
+    /** Calls `listener` when templates are added, renamed or deleted. */
+    subscribeTemplates: channelTemplates.subscribe,
     subscribe: (listener: () => void) => {
       setupListeners.add(listener);
       return () => {
@@ -2712,7 +2760,11 @@ export function createRelaySession(
       channelSetup?.forget();
       abandon();
     },
-    async create(input: ChannelCreationInput) {
+    async create(
+      input: ChannelCreationInput & ChannelCreationNames,
+    ): Promise<string> {
+      if (input.section !== undefined || input.template !== undefined)
+        return createNamed(input);
       input = { ...input, name: canonicalDetailsName(input.name) };
       if (!transport) throw new Error("The community connection changed.");
       // A relay without NIP-CL drops label tags and refuses system channels:
