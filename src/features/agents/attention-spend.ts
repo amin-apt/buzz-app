@@ -167,11 +167,16 @@ export async function removeAttentionWakes(
  * from `since` kept the key of the turn that started it: only those can be
  * priced by watch. */
 function keyedSince(storage: AgentStore, agent: AgentKey, since: number) {
-  const DAYS = /^[^:]+:([0-9a-f]+):(\d{1,9})$/;
   for (const key of storage.keys()) {
     if (!key.startsWith(STANDALONE_PREFIX)) continue;
-    const match = DAYS.exec(key.slice(STANDALONE_PREFIX.length));
-    if (!match || match[1] !== agent || (Number(match[2]) + 1) * DAY <= since)
+    // `type:agent:day`; an agent key's host is percent-encoded, so holds no
+    // colon.
+    const [, owner, day] = key.slice(STANDALONE_PREFIX.length).split(":");
+    if (
+      owner !== agent ||
+      !/^\d{1,9}$/.test(day ?? "") ||
+      (Number(day) + 1) * DAY <= since
+    )
       continue;
     try {
       const stored = JSON.parse(storage.get(key) ?? "null") as {
@@ -183,7 +188,9 @@ function keyedSince(storage: AgentStore, agent: AgentKey, since: number) {
           (entry) =>
             Array.isArray(entry) &&
             Number(entry[1]) >= since &&
-            typeof entry[2] === "string",
+            typeof entry[2] === "string" &&
+            entry[2].length > 0 &&
+            entry[2].length <= 256,
         )
       )
         return true;
@@ -232,25 +239,32 @@ export async function attentionSpend(
   try {
     // Usage's window, not just the week: a harness that shares one read
     // between concurrent callers keeps only what the first one asked for.
-    const bounded = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(READ_TIMEOUT_MS),
-    ]);
-    // Not every harness stops when asked, so the wait ends here on its own.
+    // The harness reads for the run's lifetime, so a read that outlasts
+    // this wait still finishes and warms its cache for the next call; the
+    // wait ends here on its own, as not every harness stops when asked.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stop: (() => void) | undefined;
     [sessions] = await Promise.race([
       Promise.all([
         type.usage(agent, {
           since: usageSince(lastDays(now, DEFAULT_DAYS)),
-          signal: bounded,
+          signal,
         }),
         loadPrices().catch(() => {}),
       ]),
       new Promise<never>((_, reject) => {
-        const stop = () => reject(bounded.reason);
-        if (bounded.aborted) stop();
-        else bounded.addEventListener("abort", stop, { once: true });
+        timer = setTimeout(
+          () => reject(new Error(`no answer in ${READ_TIMEOUT_MS / 1000} s`)),
+          READ_TIMEOUT_MS,
+        );
+        stop = () => reject(signal.reason);
+        if (signal.aborted) stop();
+        else signal.addEventListener("abort", stop, { once: true });
       }),
-    ]);
+    ]).finally(() => {
+      clearTimeout(timer);
+      if (stop) signal.removeEventListener("abort", stop);
+    });
   } catch (error) {
     signal.throwIfAborted();
     return result(

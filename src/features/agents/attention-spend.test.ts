@@ -221,3 +221,49 @@ it("still reports when the start of counting cannot be saved", async () => {
   );
   expect(spend.watches).toEqual({});
 });
+
+it("returns the wakes at the time limit when a harness ignores its signal", async () => {
+  vi.useFakeTimers();
+  try {
+    const storage = memory();
+    await attentionWakes(storage, AGENT, () => NOW).add("watch/asks");
+    await standaloneSessions(storage, "goose", AGENT, () => NOW).add(
+      "s1",
+      "watch/asks",
+    );
+    const spend = attentionSpend(
+      storage,
+      AGENT,
+      agent,
+      goose(() => new Promise(() => {})),
+      new AbortController().signal,
+      NOW,
+    );
+    await vi.advanceTimersByTimeAsync(15_000);
+    const result = await spend;
+    expect(result.watches).toEqual({ "watch/asks": { wakes: 1 } });
+    expect(result.note).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("prices the turns of an agent outside its home community", async () => {
+  const storage = memory();
+  const away = `${AGENT}@relay.example%3A8443`;
+  await standaloneSessions(storage, "goose", away, () => NOW).add(
+    "s1",
+    "watch/asks",
+  );
+  const usage = vi.fn(async () => [session("s1", NOW, 1, "watch/asks")]);
+  const spend = await attentionSpend(
+    storage,
+    away,
+    { ...agent, key: away } as Agent,
+    goose(usage),
+    new AbortController().signal,
+    NOW,
+  );
+  expect(usage).toHaveBeenCalled();
+  expect(spend.watches["watch/asks"]).toMatchObject({ cost_usd: 1 });
+});
