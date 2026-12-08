@@ -18,7 +18,7 @@ const set = (
   value: unknown,
 ) => settings.set(key, value);
 
-it("offers appearance, clock, names and the message and agent preferences, and nothing else", () => {
+it("offers appearance, clock, names, links and the message and agent preferences, and nothing else", () => {
   const appearance = createAppearance(window);
   expect(
     deviceSettings(appearance)
@@ -57,6 +57,7 @@ it("offers appearance, clock, names and the message and agent preferences, and n
     { key: "conversations.disable_live_formatting", value: false, saved: true },
     { key: "agents.remember_mentioned", value: true, saved: true },
     { key: "search.unread_first", value: true, saved: true },
+    { key: "links.open_in_browser", value: false, saved: true },
   ]);
   appearance.dispose();
 });

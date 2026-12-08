@@ -7,6 +7,7 @@ import { followUpBehaviorSetting } from "../features/messages/follow-up-preferen
 import { rememberAgentsSetting } from "../features/messages/mention-preferences";
 import { threadPlacementSetting } from "../features/messages/thread-preferences";
 import { unreadFirstSetting } from "../features/search/unread-first-preference";
+import { openLinksInBrowserSetting } from "../features/browser/link-preference";
 import { namePreferenceSetting } from "../features/profiles/name-preference";
 import { clockSettings } from "../shared/clock-preference";
 import {
@@ -33,6 +34,7 @@ export const deviceSettings = (appearance: Appearance) =>
     markdownAsTypedSetting,
     rememberAgentsSetting,
     unreadFirstSetting,
+    openLinksInBrowserSetting,
   ]);
 
 /** Provides the registry to plugins as `deviceSettings`. Every plugin can

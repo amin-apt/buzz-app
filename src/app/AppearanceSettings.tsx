@@ -58,6 +58,10 @@ import {
 import { macWebKit } from "../features/messages/mac-webkit";
 import { SwitchPreferenceRow } from "../shared/design-system/ui/SwitchPreferenceRow";
 import {
+  setOpenLinksInBrowser,
+  useOpenLinksInBrowser,
+} from "../features/browser/link-preference";
+import {
   setClockPreference,
   useClockPreference,
 } from "../shared/clock-preference";
@@ -118,6 +122,7 @@ export function AppearanceSettings({
   const autocorrect = useMessageAutocorrectPreference();
   const markdownAsTyped = useMarkdownAsTypedPreference();
   const unreadFirst = useUnreadFirstPreference();
+  const linksInBrowser = useOpenLinksInBrowser();
   const messageSort = useMessageSortPreference();
   const clock = useClockPreference();
   const names = useNamePreference();
@@ -573,6 +578,12 @@ export function AppearanceSettings({
                 />
               }
             />
+            <SwitchPreferenceRow
+              label="Open links in your browser"
+              description="Web links that would open in a Buzz panel, such as GitHub pages and apps, open in your default browser instead. Buzz message links still open here."
+              checked={linksInBrowser.enabled}
+              onCheckedChange={setOpenLinksInBrowser}
+            />
             {autocorrectAvailable && (
               <SwitchPreferenceRow
                 label="Allow automatic spelling correction"
@@ -701,6 +712,20 @@ export function AppearanceSettings({
               }
             >
               Retry saving formatting preference
+            </Button>
+          </ToastNotice>
+        )}
+        {active && linksInBrowser.unsaved && (
+          <ToastNotice
+            title="Link preference wasn’t saved"
+            description="This choice is active, but could not be saved on this device. Try again."
+          >
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setOpenLinksInBrowser(linksInBrowser.enabled)}
+            >
+              Retry saving link preference
             </Button>
           </ToastNotice>
         )}
