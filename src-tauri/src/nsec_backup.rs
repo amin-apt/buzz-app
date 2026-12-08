@@ -1234,6 +1234,17 @@ fn backup_client(
         }),
     )
 }
+/// Whether a 401 body says the session itself ended, rather than that a proof
+/// or request was refused. The code is `{"error":"…"}` or `{"error":{"code":"…"}}`.
+fn session_ended(body: &[u8]) -> bool {
+    let value: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let code = value.get("error").and_then(|error| {
+        error
+            .as_str()
+            .or_else(|| error.get("code").and_then(|code| code.as_str()))
+    });
+    matches!(code, Some("session_required" | "session_expired"))
+}
 struct Api {
     http: reqwest::Client,
     root: String,
@@ -1353,12 +1364,7 @@ impl Api {
                         }
                         bytes.extend_from_slice(&chunk);
                     }
-                    let value: serde_json::Value =
-                        serde_json::from_slice(&bytes).unwrap_or_default();
-                    if !matches!(
-                        value.get("error").and_then(|value| value.as_str()),
-                        Some("session_required" | "session_expired")
-                    ) {
+                    if !session_ended(&bytes) {
                         return Err(ReadError::Other);
                     }
                 }
