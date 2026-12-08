@@ -174,6 +174,28 @@ export const TeamRowLeadContext = createContext<
   Readonly<{ space: ReactNode; slot: ReactNode }> | undefined
 >(undefined);
 
+/** Returns focus to a channel's Team row, or to a surviving heading when a
+ * contribution hid the row. */
+function focusTeamRow(channelId: string, section: string) {
+  const candidates = [
+    document.querySelector<HTMLElement>(
+      `button[data-channel-id="${CSS.escape(channelId)}"]`,
+    ),
+    document.querySelector<HTMLElement>(
+      `[data-sidebar-section="${CSS.escape(section)}"] summary`,
+    ),
+    document.querySelector<HTMLElement>("[data-solo-heading]"),
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-sidebar-section^="solo-region:"] summary',
+    ),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate || candidate.closest("[hidden], [inert]")) continue;
+    candidate.focus();
+    if (document.activeElement === candidate) return;
+  }
+}
+
 /** Keeps the Lead slot over the space the name reserves for it. */
 function placeLead(slot: HTMLElement) {
   const row = slot.parentElement;
@@ -181,6 +203,9 @@ function placeLead(slot: HTMLElement) {
   const name = space?.parentElement;
   if (!row || !space || !name) return () => {};
   const measure = () => {
+    // A hovered chip holds still: revealed row actions would otherwise move it
+    // out from under the pointer. It catches up when the pointer leaves.
+    if (slot.matches(":hover")) return;
     const box = row.getBoundingClientRect();
     const rect = space.getBoundingClientRect();
     // Layout pixels: a transformed sidebar scales both boxes alike.
@@ -189,7 +214,9 @@ function placeLead(slot: HTMLElement) {
     slot.style.top = `${(rect.top + rect.height / 2 - box.top) / scale}px`;
   };
   measure();
-  if (typeof ResizeObserver === "undefined") return () => {};
+  slot.addEventListener("pointerleave", measure);
+  if (typeof ResizeObserver === "undefined")
+    return () => slot.removeEventListener("pointerleave", measure);
   // The space moves only as the label, the name, the row or the chip resizes.
   // The label matters alone when revealed actions shrink an already truncated
   // name: the hover reserve is a margin, outside the space's observed box.
@@ -197,7 +224,10 @@ function placeLead(slot: HTMLElement) {
   const label = name.firstElementChild;
   for (const target of [row, name, space, ...(label ? [label] : [])])
     observer.observe(target);
-  return () => observer.disconnect();
+  return () => {
+    slot.removeEventListener("pointerleave", measure);
+    observer.disconnect();
+  };
 }
 
 /** Frames a Team channel row with the region group that asked for its place. */
@@ -279,7 +309,8 @@ export function TeamRowLeadMenuItem({
   );
 }
 
-/** The Lead chip; keyboard focus returns to its row if the chip goes away. */
+/** The Lead chip; keyboard focus returns to its row, or a surviving heading,
+ * if the chip goes away. */
 function TeamRowLeadChip({
   channelId,
   lead,
@@ -292,16 +323,34 @@ function TeamRowLeadChip({
   const chip = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const node = chip.current;
+    if (!node) return;
+    // Read while the row is mounted: a hidden row can detach the chip first.
+    const section =
+      node
+        .closest("[data-sidebar-section]")
+        ?.getAttribute("data-sidebar-section") ?? "";
+    let held = document.activeElement === node;
+    const enter = () => {
+      held = true;
+    };
+    const leave = (event: FocusEvent) => {
+      if (event.relatedTarget) held = false;
+      // Focus moved to the page, not out with a removed chip.
+      else
+        queueMicrotask(() => {
+          if (node.isConnected) held = false;
+        });
+    };
+    node.addEventListener("focus", enter);
+    node.addEventListener("blur", leave);
     return () => {
-      if (!node || document.activeElement !== node) return;
+      node.removeEventListener("focus", enter);
+      node.removeEventListener("blur", leave);
+      if (!held && document.activeElement !== node) return;
       queueMicrotask(() => {
         if (document.activeElement !== document.body || node.isConnected)
           return;
-        document
-          .querySelector<HTMLElement>(
-            `button[data-channel-id="${CSS.escape(channelId)}"]`,
-          )
-          ?.focus();
+        focusTeamRow(channelId, section);
       });
     };
   }, [channelId]);
@@ -424,24 +473,7 @@ export function RegionChannelGroup(props: SoloChannelGroupProps) {
       queueMicrotask(() => {
         const current = document.activeElement;
         if (current !== document.body && !portalSlot.contains(current)) return;
-        const candidates = [
-          document.querySelector<HTMLElement>(
-            `button[data-channel-id="${CSS.escape(channelId)}"]`,
-          ),
-          // A contribution can hide the row itself: use a surviving heading.
-          document.querySelector<HTMLElement>(
-            `[data-sidebar-section="${CSS.escape(section)}"] summary`,
-          ),
-          document.querySelector<HTMLElement>("[data-solo-heading]"),
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-sidebar-section^="solo-region:"] summary',
-          ),
-        ];
-        for (const candidate of candidates) {
-          if (!candidate || candidate.closest("[hidden], [inert]")) continue;
-          candidate.focus();
-          if (document.activeElement === candidate) break;
-        }
+        focusTeamRow(channelId, section);
       });
     };
   }, [portalSlot, props.channelId]);

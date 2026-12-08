@@ -1118,6 +1118,17 @@ appTest.describe("Solo header accessories", () => {
         await page.mouse.move(0, 0);
         await expect(newTask).toHaveCount(0);
         expect((await layout()).truncated).toBe(true);
+        // A pointer that lands straight on the resting chip's trailing end
+        // keeps the chip under it, though the revealed Actions need its place.
+        const resting = await chip.boundingBox();
+        await page.mouse.move(
+          resting.x + resting.width - 6,
+          resting.y + resting.height / 2,
+        );
+        await expect(actions).toHaveCSS("opacity", "1");
+        await page.mouse.down();
+        await page.mouse.up();
+        await expect(chip).toHaveAttribute("aria-current", "page");
         await channel.hover({ position: { x: 60, y: 8 } });
         await expect(actions).toHaveCSS("opacity", "1");
         await expect

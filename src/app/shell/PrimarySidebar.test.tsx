@@ -898,6 +898,13 @@ it("shows a region channel group with its Team row", async () => {
             label: "Open Lead",
             onActivate() {},
           }}
+          rowLead={{
+            icon: <span />,
+            text: "Lead",
+            label: "Open Lead: Source",
+            menuLabel: "Open Lead",
+            onActivate() {},
+          }}
           {...(inline ? { placement: "team-row" as const } : {})}
         >
           <input aria-label="Task draft" />
@@ -995,7 +1002,12 @@ it("shows a region channel group with its Team row", async () => {
     );
 
     // Focus in the group's controls returns to the row when they leave it.
-    for (const name of ["Toggle Source tasks", "New task in Source"]) {
+    const controls = [
+      "Toggle Source tasks",
+      "New task in Source",
+      "Open Lead: Source",
+    ];
+    for (const name of controls) {
       screen.getByRole("button", { name }).focus();
       await act(() => move?.());
       await waitFor(() => expect(row()).toHaveFocus());
@@ -1027,7 +1039,7 @@ it("shows a region channel group with its Team row", async () => {
     const section = row()?.closest("[data-sidebar-section]");
     const heading = section?.querySelector("summary");
     expect(heading).toBeInstanceOf(HTMLElement);
-    for (const name of ["Toggle Source tasks", "New task in Source"]) {
+    for (const name of controls) {
       screen.getByRole("button", { name }).focus();
       await act(() => hide(true));
       await waitFor(() => expect(heading).toHaveFocus());
