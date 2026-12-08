@@ -1493,6 +1493,20 @@ impl Manager {
                 "Unsupported settings version; use a compatible Buzz or recover settings".into(),
             );
         }
+        let renamed = migrate_agent_flag::migrate(&mut r);
+        // Only bundled settings move. An external install keeps its artifact and ID.
+        let docs_enabled = r.bundled_overrides.remove("com.squareup.docs");
+        if let Some(enabled) = docs_enabled {
+            r.bundled_overrides
+                .entry("buzz.docs".into())
+                .or_insert(enabled);
+        }
+        let marker = self.root.join(CHOICES_ONLY);
+        let migrate = !marker.try_exists().map_err(err)?;
+        if migrate {
+            keep_only_choices(&mut r, self.existing_profile);
+        }
+        // An install's on/off is a choice, so carry it over after the cleanup.
         // These shipped as installable plugins before being bundled. The bundled copy
         // replaces the installed one; a disabled install keeps the bundled copy off.
         for id in FORMERLY_INSTALLED {
@@ -1537,19 +1551,6 @@ impl Manager {
             if let Some(h) = &p.previous {
                 valid_hash(h)?;
             }
-        }
-        let renamed = migrate_agent_flag::migrate(&mut r);
-        // Only bundled settings move. An external install keeps its artifact and ID.
-        let docs_enabled = r.bundled_overrides.remove("com.squareup.docs");
-        if let Some(enabled) = docs_enabled {
-            r.bundled_overrides
-                .entry("buzz.docs".into())
-                .or_insert(enabled);
-        }
-        let marker = self.root.join(CHOICES_ONLY);
-        let migrate = !marker.try_exists().map_err(err)?;
-        if migrate {
-            keep_only_choices(&mut r, self.existing_profile);
         }
         let saved = if renamed {
             self.save(&r)?;

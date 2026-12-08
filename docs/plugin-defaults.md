@@ -26,7 +26,8 @@ The record format is unchanged, so earlier releases still read it. Those
 releases fill in every missing entry with their own defaults when they open a
 profile, and this release then reads those entries as choices.
 
-Reset clears every choice.
+When a bundled plugin replaces an installed one, the install's on/off carries
+over as a choice. Reset clears every choice.
 
 ## Profiles saved before choices were tracked
 
