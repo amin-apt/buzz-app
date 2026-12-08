@@ -18,6 +18,8 @@ export type {
   HostSavedBytes,
   HostMcpServer,
   HostSecrets,
+  WebhookGatewayError,
+  WebhookGatewayHost,
   McpHandler,
   SecretStatus,
 } from "../features/host/service";
