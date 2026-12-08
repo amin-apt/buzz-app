@@ -28,6 +28,7 @@ import { MediaReviewViewer } from "../messages/MediaReviewViewer";
 import { ThreadPanel, type ThreadPanelProps } from "../messages/ThreadPanel";
 import { ComposerScopeProvider } from "../messages/composer-overlay";
 import { useListedChannel } from "../relay/listed-channel";
+import type { ConversationKind } from "./contracts";
 import { ownSolo } from "../solo/labels";
 import { useSoloHasPeople } from "../solo/people";
 import {
@@ -45,6 +46,8 @@ type Conversation = Pick<
   ConversationInteractions & {
     soloConversation: boolean;
     ownSoloConversation: boolean;
+    /** For details policies, from the same relay-confirmed channel. */
+    conversationKind: ConversationKind;
   };
 type Shared = keyof Conversation;
 /** Pages supply only their own policy, and may relabel the channel. */
@@ -230,6 +233,11 @@ function Provider({
 }) {
   const id = channel?.id;
   const soloConversation = channel?.channelType === "solo";
+  const conversationKind: ConversationKind = soloConversation
+    ? "solo"
+    : channel?.channelType === "dm"
+      ? "dm"
+      : "channel";
   const ownSoloConversation = ownSolo(channel, session.viewer);
   const value = useMemo(
     () =>
@@ -242,6 +250,7 @@ function Provider({
             channelName,
             soloConversation,
             ownSoloConversation,
+            conversationKind,
             onOpenLink,
             canOpenLink,
             onOpenMediaReview,
@@ -255,6 +264,7 @@ function Provider({
       channelName,
       soloConversation,
       ownSoloConversation,
+      conversationKind,
       onOpenLink,
       canOpenLink,
       onOpenMediaReview,
@@ -314,7 +324,11 @@ export function ConversationTimeline(
 }
 
 export function ConversationComposer(props: Own<MessageComposerProps>) {
-  const { onOpenMediaReview: _, ...shared } = useConversation();
+  const {
+    onOpenMediaReview: _,
+    conversationKind: _kind,
+    ...shared
+  } = useConversation();
   // Alone, a Solo chat addresses agents; shared, it is a conversation.
   const withPeople = useSoloHasPeople(
     shared.session,
