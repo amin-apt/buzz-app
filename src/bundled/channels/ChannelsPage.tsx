@@ -3875,35 +3875,35 @@ function ChannelWorkspace({
     // The review reads thread-tab links like the workspace.
     <LinkThreadTabContext value={openLinkedThread}>
       <LayerAddressContext value={layerAddress}>
-        <ForwardMessageProvider
+        <ConversationChannel
           session={queries}
           scope={scope}
-          navigation={navigator}
-          renderDialog
+          extensions={extensions}
+          channel={current}
+          interactions={{
+            onOpenLink: openLink,
+            canOpenLink,
+            onOpenMediaReview: openMediaReview,
+          }}
+          mediaReview={
+            showingMediaReview && {
+              ...showingMediaReview,
+              restoreFocus: mediaReviewTrigger,
+              close: () => setMediaReview(undefined),
+            }
+          }
         >
-          <ConversationChannel
+          <ForwardMessageProvider
             session={queries}
             scope={scope}
-            extensions={extensions}
-            channel={current}
-            interactions={{
-              onOpenLink: openLink,
-              canOpenLink,
-              onOpenMediaReview: openMediaReview,
-            }}
-            mediaReview={
-              showingMediaReview && {
-                ...showingMediaReview,
-                restoreFocus: mediaReviewTrigger,
-                close: () => setMediaReview(undefined),
-              }
-            }
+            navigation={navigator}
+            renderDialog
           >
             <OpenPinnedMessagesContext value={pinnedMessages}>
               {workspace}
             </OpenPinnedMessagesContext>
-          </ConversationChannel>
-        </ForwardMessageProvider>
+          </ForwardMessageProvider>
+        </ConversationChannel>
       </LayerAddressContext>
       {soloMoveNotices}
     </LinkThreadTabContext>
