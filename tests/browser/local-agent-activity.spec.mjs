@@ -438,10 +438,10 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
     page.getByText("Checking the request", { exact: true }),
   ).toBeVisible();
   await expect(summary).toHaveCount(0);
-  const stop = page.getByRole("button", {
-    name: "Stop Local tester",
-    exact: true,
-  });
+  const stop = thread
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: /^Collapse activity/ }) })
+    .getByRole("button", { name: "Stop Local tester", exact: true });
   await expect(stop).toBeVisible();
   await expect(
     page.getByRole("button", { name: "View transcript", exact: true }),
@@ -464,6 +464,23 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
   ).toBeVisible();
   const live = thread.locator("[data-conversation-activity]");
   await expect(live.getByText("Local tester", { exact: true })).toBeVisible();
+  // The live dots offer the same request's Stop on hover, without resizing.
+  const dots = live.getByRole("button", { name: /^Activity: .+ working$/ });
+  const liveStop = live.getByRole("button", {
+    name: "Stop Local tester",
+    exact: true,
+  });
+  await page.mouse.move(0, 0);
+  const resting = await dots.boundingBox();
+  await expect(liveStop.locator("..")).toHaveCSS("opacity", "0");
+  // Its start: Stop covers the end of the dots-only bubble once shown.
+  await dots.hover({ position: { x: 8, y: 8 } });
+  await expect(liveStop.locator("..")).toHaveCSS("opacity", "1");
+  await liveStop.click({ trial: true });
+  await expect(
+    page.getByRole("dialog", { name: "Working now", exact: true }),
+  ).toHaveCount(0);
+  expect(await dots.boundingBox()).toEqual(resting);
   await stop.click();
   await expect
     .poll(() => page.evaluate(() => window.localAgentFixture.stopped()))

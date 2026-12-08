@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentsContext } from "../agents/react";
 import type { Agents } from "../agents/service";
+import {
+  claimProfileTranscript,
+  profileActivityViewTarget,
+} from "../profiles/target";
 import { stubAvatarBrowserApis } from "../agents/avatar-testing";
 import { TypingIndicator } from "./TypingIndicator";
 import {
@@ -17,6 +21,111 @@ import {
 } from "./typing-indicator-testing";
 stubAvatarBrowserApis();
 afterEach(cleanup);
+afterEach(() => {
+  claimProfileTranscript(profileActivityViewTarget(agent) ?? "");
+});
+const localWork = (pubkey: string, messageId: string) => ({
+  scope: "test",
+  agent: pubkey,
+  channelId: "channel",
+  threadRootId: root,
+  messageId,
+  startedAt: 1,
+  state: "working" as const,
+  stoppable: true as const,
+});
+function stoppableSession(f: ReturnType<typeof fixture>) {
+  const interrupt = vi.fn(() => new Promise<void>(() => {}));
+  return {
+    interrupt,
+    session: {
+      ...f.session,
+      agentActivity: { ...f.session.agentActivity, interrupt },
+    },
+  };
+}
+
+it("puts one stoppable agent's Stop on its bubble, which opens Activity directly", async () => {
+  const f = fixture();
+  const user = userEvent.setup();
+  const open = vi.fn(() => true);
+  const { interrupt, session } = stoppableSession(f);
+  f.update([], { local: [localWork(agent, "request-to-stop")] });
+  render(
+    <TypingIndicator
+      session={session}
+      channelId="channel"
+      threadRootId={root}
+      openActivity={open}
+      canOpenActivity={() => true}
+    />,
+  );
+  const bubble = screen.getByRole("button", {
+    name: "Activity: Agent working",
+  });
+  expect(bubble).not.toHaveAttribute("aria-haspopup");
+  await user.hover(bubble);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Stop Agent" }));
+  expect(interrupt).toHaveBeenCalledExactlyOnceWith(
+    agent,
+    "channel",
+    "request-to-stop",
+  );
+  expect(open).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Stop Agent" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(bubble).toHaveAccessibleName("Activity: Agent stopping");
+  expect(bubble).toHaveTextContent("Stopping…");
+  await user.click(bubble);
+  const activity = profileActivityViewTarget(agent);
+  expect(open).toHaveBeenCalledExactlyOnceWith(activity, { rootId: root });
+  expect(claimProfileTranscript(activity ?? "")).toBeDefined();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(bubble).toHaveFocus();
+});
+
+it("keeps each agent's Stop in the chooser while several work, keeping keyboard focus on the bubble", async () => {
+  const f = fixture();
+  const user = userEvent.setup();
+  const { session } = stoppableSession(f);
+  const one = { local: [localWork(agent, "first")] };
+  const two = {
+    local: [localWork(agent, "first"), localWork(other, "second")],
+  };
+  f.update([], one);
+  render(
+    <TypingIndicator
+      session={session}
+      channelId="channel"
+      threadRootId={root}
+      openActivity={() => true}
+      canOpenActivity={() => true}
+    />,
+  );
+  await user.tab();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Stop Agent" })).toHaveFocus();
+  f.update([], two);
+  const bubble = screen.getByRole("button", {
+    name: "Activity: 2 agents working",
+  });
+  // Stop moved into the chooser; focus stays on the bubble, not the page.
+  expect(bubble).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "Stop Agent" })).toBeNull();
+  await user.keyboard("{ArrowDown}");
+  const dialog = await screen.findByRole("dialog", { name: "Working now" });
+  for (const name of ["Stop Agent", "Stop Other"])
+    expect(within(dialog).getByRole("button", { name })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(bubble).toHaveFocus();
+  f.update([], one);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(bubble).not.toHaveAttribute("aria-haspopup");
+  expect(screen.getByRole("button", { name: "Stop Agent" })).toBeVisible();
+});
 it("stops the exact controllable request from the general popover and permits retry after failure", async () => {
   const f = fixture();
   const user = userEvent.setup();
