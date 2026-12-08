@@ -94,7 +94,6 @@ import type { CommunityMembership } from "../moderation/membership";
 import { useFirstChannel } from "./first-channel";
 import { SoloHeading, SoloToolbar, useSoloMoveRecovery } from "./SoloHeading";
 import { NewMessage } from "../../features/direct-messages/NewMessage";
-import { ForwardMessageProvider } from "../../features/messages/ForwardMessage";
 import { Panel } from "../../shared/design-system/ui/Panel";
 import { Button } from "../../shared/design-system/ui/Button";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -3880,6 +3879,8 @@ function ChannelWorkspace({
           scope={scope}
           extensions={extensions}
           channel={current}
+          navigation={navigator}
+          renderDialogs
           interactions={{
             onOpenLink: openLink,
             canOpenLink,
@@ -3893,16 +3894,9 @@ function ChannelWorkspace({
             }
           }
         >
-          <ForwardMessageProvider
-            session={queries}
-            scope={scope}
-            navigation={navigator}
-            renderDialog
-          >
-            <OpenPinnedMessagesContext value={pinnedMessages}>
-              {workspace}
-            </OpenPinnedMessagesContext>
-          </ForwardMessageProvider>
+          <OpenPinnedMessagesContext value={pinnedMessages}>
+            {workspace}
+          </OpenPinnedMessagesContext>
         </ConversationChannel>
       </LayerAddressContext>
       {soloMoveNotices}

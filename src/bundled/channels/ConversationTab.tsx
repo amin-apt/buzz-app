@@ -33,6 +33,7 @@ import {
   MainComposer,
   PassMainDraft,
 } from "../../features/messages/reply-hold";
+import type { Navigation } from "../../features/navigation/controller";
 import type { PageNavigation } from "../../features/navigation/service";
 import styles from "./ChannelTabs.module.css";
 
@@ -60,6 +61,8 @@ type ConversationTabProps = {
   close(): void;
   /** The current route's request, only for the thread it addresses. */
   navigation?: PageNavigation | undefined;
+  /** Host navigator for conversation-level actions such as forwarding. */
+  navigator?: Navigation | undefined;
   onRetryNavigation?: (() => void) | undefined;
   onResolvedRoot?: ((rootId: string) => void) | undefined;
   onDifferentThread?: ((requested: string, kept: string) => void) | undefined;
@@ -86,6 +89,7 @@ export function ConversationTab({
   openThread,
   close,
   navigation,
+  navigator,
   onRetryNavigation,
   onResolvedRoot,
   onDifferentThread,
@@ -168,6 +172,7 @@ export function ConversationTab({
         extensions={extensions}
         channel={channel}
         active={active && visit}
+        navigation={navigator}
         interactions={{
           onOpenLink,
           canOpenLink,

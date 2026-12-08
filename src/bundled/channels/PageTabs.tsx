@@ -58,7 +58,7 @@ import styles from "./Channels.module.css";
 import { BOARD_MAIN_MIN_REM } from "./panel-split";
 import { WorkspaceRow } from "./WorkspaceRow";
 import { HeldReplies, ReplyHold } from "../../features/messages/reply-hold";
-import { ForwardMessageProvider } from "../../features/messages/ForwardMessage";
+import { ConversationActionProviders } from "../../features/conversation/Conversation";
 
 export type { PageTabOptions, PageTabsProps, PageTabTarget };
 
@@ -503,11 +503,11 @@ export function PageTabs({
     />
   );
   return (
-    <ForwardMessageProvider
+    <ConversationActionProviders
       session={session}
       scope={scope}
       navigation={host.navigation}
-      renderDialog
+      renderDialogs
     >
       <LinkThreadTabContext value={secondary.openLinkedThread}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: Focus within records the control in use, restored if an update removes it. */}
@@ -632,6 +632,7 @@ export function PageTabs({
                                 session={session}
                                 scope={scope}
                                 extensions={extensions}
+                                navigator={host.navigation}
                                 openLink={(url, origin) =>
                                   secondary.openConversationLink(
                                     primaryChannel.id,
@@ -699,6 +700,6 @@ export function PageTabs({
           </div>
         </div>
       </LinkThreadTabContext>
-    </ForwardMessageProvider>
+    </ConversationActionProviders>
   );
 }

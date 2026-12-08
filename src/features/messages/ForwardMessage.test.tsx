@@ -1336,3 +1336,36 @@ it("hides a local forward dialog when navigating to a different page visit", asy
     ).not.toBeInTheDocument(),
   );
 });
+
+it("preserves an outer non-dialog forward handler when nested without navigation", async () => {
+  const user = userEvent.setup();
+  const history = createMemoryHistory();
+  const controller = createNavigationController(history);
+  const navigation = controller.navigation;
+  stops.push(controller.dispose);
+  const session = {
+    viewer,
+    directMessages: { available: true },
+  } as unknown as RelaySession;
+  render(
+    <ForwardMessageProvider
+      session={session}
+      scope={scope}
+      navigation={navigation}
+    >
+      <ForwardMessageProvider
+        session={session}
+        scope={scope}
+        navigation={undefined}
+      >
+        <Trigger />
+      </ForwardMessageProvider>
+    </ForwardMessageProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Forward source" }));
+  expect(navigation.snapshot().entry.target).toMatchObject({
+    kind: "conversation",
+    channelId: "alpha",
+    forward: messageId,
+  });
+});

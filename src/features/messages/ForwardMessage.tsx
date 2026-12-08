@@ -160,7 +160,7 @@ export function ForwardMessageProvider({
   const owned = useContext(ForwardOwnerContext);
   const ownerForward = useContext(ForwardMessageContext);
   const ownsDialog = renderDialog && !owned;
-  const delegate = owned;
+  const delegate = owned || (!ownsDialog && !!ownerForward);
   const operations = useSyncExternalStore(
     session.outbox?.subscribe ?? noSubscribe,
     session.outbox?.snapshot ?? noOperations,
