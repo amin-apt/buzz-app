@@ -624,7 +624,7 @@ computer running Buzz, then select **Retry upload**.
   unless a sign-in ended in between. Each ending is listed once, however many
   Buzz windows saw it, after Buzz removes that sign-in from this device; while
   a sign-out couldn't finish, the list stays beside **Try again**. It holds
-  times and reasons only, and erasing everything Buzz stores clears it.
+  times and reasons only, and removing your key from this device clears it.
 - **Sign-in check couldn't finish**: **Check again** tries once more. After a
   network or clock problem, your sign-in is still saved on this device; for a
   clock problem, check your device's date and time settings first. After a
