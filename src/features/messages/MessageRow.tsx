@@ -2411,7 +2411,7 @@ const titleLine = (
  * summary and the time. The line opens the thread, where the root is shown in
  * full, unless a plugin action placed `open` claims it; Reply and the summary
  * still open the thread. The message menu keeps its usual actions. */
-export function ThreadTitleRow(props: MessageRowProps) {
+function ThreadTitleRow(props: MessageRowProps) {
   const { row, session, media, agentPubkeys, onOpenThread } = props;
   const references = props.references ?? session;
   const resolveName = useChannelIdentityNames(references, row.channelId);
