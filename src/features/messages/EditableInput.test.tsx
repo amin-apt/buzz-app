@@ -5403,11 +5403,24 @@ describe("pasting while this device opts out of conversion", () => {
       "@alice",
       '<div data-buzz-copy="timeline"><blockquote><p>@alice</p></blockquote></div>',
     );
-    expect(h.markdown()).toBe("Note: `@alice`\n> @alice");
+    expect(h.markdown()).toBe("Note: `@alice`\n\n> @alice");
     expect(h.draft().pending).toBeUndefined();
     act(() => h.input.reset(mentionDraft("")));
     paste(h.input, "hi @alice", timelineHtml("<strong>hi</strong> @alice"));
     expect(h.draft().pending).toMatchObject([{ name: "alice" }]);
+  });
+
+  it.each([
+    ["a quote", "<blockquote><p>quoted</p></blockquote>", "blockquote"],
+    ["a list", "<ul><li><p>one</p></li></ul>", "list"],
+    ["a list from 2", '<ol start="2"><li><p>two</p></li></ol>', "list"],
+  ])("keeps text around %s pasted mid-line out of it", (_case, inner, type) => {
+    const h = mount("left right");
+    act(() => h.input.setSelectionRange(4, 5));
+    paste(h.input, "x", `<div data-buzz-copy="timeline">${inner}</div>`);
+    expect(
+      fromMarkdown(h.markdown()).children.map((node) => node.type),
+    ).toEqual(["paragraph", type, "paragraph"]);
   });
 
   it.each([

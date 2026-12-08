@@ -1254,8 +1254,7 @@ export function EditableInput({
       onTooLong: (() => void) | undefined = current.current.onPasteTooLong,
     ) => insert(text, undefined, undefined, undefined, true, onTooLong);
     /** Without formatting, this app's copy pastes as its Markdown source. Its
-     * identity links stay source, so they become recipients as typed ones do.
-     * Blocks keep their own lines, as they do as nodes, so a quote stays one. */
+     * identity links stay source, so they become recipients as typed ones do. */
     const flattenedSource = (copy: EditorNode) => {
       const markdown = composerMarkdown(projectComposerDocument(copy).draft, {
         authored: true,
@@ -1264,13 +1263,17 @@ export function EditableInput({
         copy.childCount === 1 &&
         copy.firstChild?.type === composerSchema.nodes.paragraph;
       if (single || !markdown) return markdown;
-      const { draft } = projection();
+      // A blank line keeps neighbouring text out of the block: a lazy line
+      // would join a quote or list, and some lists cannot interrupt prose.
+      const source = projection();
       const { from, to } = editor.state.selection;
-      const before = draft.text[projection().source(from) - 1];
-      const after = draft.text[projection().source(to)];
-      return `${before && before !== "\n" ? "\n" : ""}${markdown}${
-        after && after !== "\n" ? "\n" : ""
-      }`;
+      const before = source.draft.text.slice(0, source.source(from));
+      const after = source.draft.text.slice(source.source(to));
+      const gap = (text: string, edge: RegExp) =>
+        /[^\n]/.test(text)
+          ? "\n".repeat(Math.max(0, 2 - (edge.exec(text)?.[0].length ?? 0)))
+          : "";
+      return `${gap(before, /\n*$/)}${markdown}${gap(after, /^\n*/)}`;
     };
     /** Paste this app's own copied blocks and marks as the nodes they are. One
      * paragraph joins the caret's line; anything else lands as sibling blocks,
