@@ -693,14 +693,15 @@ export const TypingIndicator = memo(function TypingIndicator({
     ).length > 1;
   // The channel's own cue shows only top-level work; a Stop for a thread there
   // would end work the bubble does not show, so that keeps the chooser too.
-  const shown = (request: NonNullable<typeof singleRequests>[number]) =>
-    threadRootId || !inFlow
-      ? true
-      : request.work
-        ? // As the cue decides: a reply thread is a thread, marked or not.
-          !request.work.thread &&
-          !threadRootsOf(rows).has(request.work.threadRootId)
-        : !request.threadRootId;
+  const shown = (request: NonNullable<typeof singleRequests>[number]) => {
+    if (threadRootId || !inFlow) return true;
+    if (!request.work) return !request.threadRootId;
+    // As the cue decides: a reply thread is a thread, marked or not.
+    return (
+      !request.work.thread &&
+      !threadRootsOf(rows).has(request.work.threadRootId)
+    );
+  };
   const only = singleRequests?.length === 1 ? singleRequests[0] : undefined;
   const single = only && !otherWork && shown(only) ? only : undefined;
   const singleOpen =
