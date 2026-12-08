@@ -2722,7 +2722,8 @@ export function createRelaySession(
     checkDetails(rest);
     const named = (value: unknown) =>
       value === undefined || (typeof value === "string" && !!value.trim());
-    const { labels, system, migration } = rest;
+    const { system, migration } = rest;
+    const labels = rest.labels && [...rest.labels];
     if (
       !named(section) ||
       !named(template) ||
@@ -2734,7 +2735,7 @@ export function createRelaySession(
       (rest.description !== undefined && typeof rest.description !== "string")
     )
       throw new Error("Check the channel's section, template and labels");
-    const copied = { ...rest, ...(labels ? { labels: [...labels] } : {}) };
+    const copied = { ...rest, ...(labels ? { labels } : {}) };
     const key = JSON.stringify([
       canonicalDetailsName(input.name),
       input.visibility,
