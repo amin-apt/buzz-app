@@ -150,6 +150,8 @@ for (const density of ["default", "compact"]) {
           history.getByRole("button", { name: /^Thread by/ }),
         ).toHaveCount(0);
         await expect(mark).toHaveAttribute("aria-expanded", "false");
+        await expect(mark).toBeFocused();
+        await expect(mark).toBeInViewport({ ratio: 1 });
         await expect(
           page.getByRole("button", { name: /^Open thread/ }),
         ).toHaveCount(0);

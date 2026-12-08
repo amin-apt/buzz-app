@@ -391,11 +391,16 @@ export function GutterMarkRun({
                 }
                 onClick={(event) => {
                   opener.current = event.currentTarget;
-                  setPreview(undefined);
                   if ((event.metaKey || event.ctrlKey) && items.length === 1) {
+                    setPreview(undefined);
                     onOpenThread?.(item.id, item.id);
                     return;
                   }
+                  if (expanded) {
+                    collapse();
+                    return;
+                  }
+                  setPreview(undefined);
                   onToggle();
                 }}
               >
