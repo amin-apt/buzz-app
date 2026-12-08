@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EventTemplate } from "nostr-tools";
 import type { ChannelCreationInput } from "../channel-templates/setup";
 import type { RelayEvent } from "./events";
+import { channelTemplates } from "../channel-templates/local";
 import { createRelaySession } from "./session";
 import { keypair, metadata, roster, signed } from "./testing";
 
@@ -148,3 +149,92 @@ it.each([
     }
   },
 );
+
+it("offers section and template only where template setup runs", () => {
+  const ordinary = fixture("ordinary");
+  const kit = fixture("kit");
+  try {
+    expect(
+      "supportsSectionAndTemplate" in ordinary.owner.session.channelCreation,
+    ).toBe(false);
+    expect(kit.owner.session.channelCreation.supportsSectionAndTemplate).toBe(
+      true,
+    );
+  } finally {
+    ordinary.owner.dispose();
+    kit.owner.dispose();
+  }
+});
+
+it("refuses setup alongside a section or template", async () => {
+  const f = fixture("template");
+  try {
+    await expect(
+      f.owner.session.channelCreation.create({
+        ...f.input("x"),
+        template: "Daily",
+      }),
+    ).rejects.toThrow("not both");
+    expect(f.sign).not.toHaveBeenCalled();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it("creates once for identical concurrent requests by template", async () => {
+  const { id } = channelTemplates.save({
+    name: "Daily",
+    teams: [],
+    agents: [],
+    canvas: "",
+  });
+  const f = fixture("kit");
+  const create = () =>
+    f.owner.session.channelCreation.create({
+      name: "Release",
+      visibility: "private",
+      template: " daily ",
+    });
+  const first = create();
+  const second = f.owner.session.channelCreation.create({
+    template: " daily ",
+    visibility: "private",
+    name: "  # Release  ",
+  });
+  try {
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+    f.release();
+    expect(await second).toBe(await first);
+    expect(f.sign).toHaveBeenCalledOnce();
+    expect(id).toBeTruthy();
+  } finally {
+    f.release();
+    f.owner.dispose();
+    await Promise.allSettled([first, second]);
+  }
+});
+
+it("lists templates as one stable snapshot until they change, and says when", () => {
+  const f = fixture("kit");
+  const creation = f.owner.session.channelCreation;
+  const changed = vi.fn();
+  const stop = creation.subscribeTemplates(changed);
+  try {
+    const empty = creation.templates();
+    expect(creation.templates()).toBe(empty);
+    const { id } = channelTemplates.save({
+      name: "Daily",
+      teams: [],
+      agents: [],
+      canvas: "",
+    });
+    expect(changed).toHaveBeenCalled();
+    const listed = creation.templates();
+    expect(listed).toEqual([{ id, name: "Daily" }]);
+    expect(Object.isFrozen(listed[0])).toBe(true);
+    expect(creation.templates()).toBe(listed);
+  } finally {
+    stop();
+    f.owner.dispose();
+  }
+});

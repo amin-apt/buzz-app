@@ -29717,3 +29717,19 @@ describe("reload in place", () => {
     await expect(call).rejects.toThrow("canceled");
   });
 });
+
+it("gives channel templates a fresh local list when a team changes", async () => {
+  const { service } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  await vi.waitFor(() => expect(service.local().status).toBe("ready"));
+  const before = service.local();
+  expect(service.local()).toBe(before);
+  const team = await service.saveTeam({
+    name: "Crew",
+    instructions: "",
+    members: [bot],
+  });
+  const after = service.local();
+  expect(after).not.toBe(before);
+  expect(after.teams).toContainEqual({ id: team.id, members: [bot] });
+});

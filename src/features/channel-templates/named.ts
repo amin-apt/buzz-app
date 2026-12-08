@@ -61,7 +61,11 @@ export async function namedSetup(
   const groupId =
     section === undefined ? "" : await sectionId(session, section);
   if (template === undefined) {
-    const defaults = await loadChannelSetup(session, groupId);
+    const defaults = await loadChannelSetup(
+      session,
+      groupId,
+      section !== undefined,
+    );
     return {
       groupId,
       templateId: defaults.templateId,

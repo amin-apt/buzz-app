@@ -3,25 +3,34 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { LocalAgents } from "../agents/local";
 import type { RelaySession } from "../relay/session";
 import { channelTemplates, TEMPLATES_KEY } from "./local";
+import { projectTemplateId } from "../solo/workspace";
 import { namedSetup } from "./named";
 
 const own = "a".repeat(64);
 const member = "b".repeat(64);
 const archived = "c".repeat(64);
 
-function fixture(sections = [{ id: "s1", name: "Review" }], ready = true) {
+function fixture(
+  sections = [{ id: "s1", name: "Review" }],
+  ready = true,
+  store: { writable?: boolean; cached?: boolean; entries?: unknown[] } = {},
+) {
   const session = {
     sidebarPreferences: {
-      writable: true,
+      writable: store.writable ?? true,
       refresh: vi.fn(async () => {}),
       snapshot: () =>
         ready
-          ? { status: "ready", data: { sections, assignments: {} } }
+          ? {
+              status: "ready",
+              cached: store.cached ?? false,
+              data: { sections, assignments: {} },
+            }
           : { status: "error", error: "offline" },
     },
     channelKit: {
       refresh: vi.fn(async () => {}),
-      snapshot: () => ({ status: "ready", entries: [] }),
+      snapshot: () => ({ status: "ready", entries: store.entries ?? [] }),
     },
     agentChoices: {
       refresh: vi.fn(async () => {}),
@@ -41,15 +50,16 @@ function fixture(sections = [{ id: "s1", name: "Review" }], ready = true) {
     },
     channels: { list: () => ({ status: "ready", channels: [] }) },
   } as unknown as RelaySession;
+  const teams = { status: "ready" };
   const local = {
     snapshot: () => ({
-      status: "ready",
+      status: teams.status,
       agents: [],
       teams: [{ id: "t1", members: [member, archived] }],
     }),
     refresh: vi.fn(async () => {}),
   } as unknown as LocalAgents;
-  return { session, local };
+  return { session, local, teams };
 }
 
 afterEach(() => localStorage.removeItem(TEMPLATES_KEY));
@@ -102,6 +112,54 @@ it("rejects a missing or ambiguous choice with a code, and a failed read without
   const failed = await namedSetup(offline.session, offline.local, {
     section: "Review",
   }).catch((e: unknown) => e);
+  expect(failed).toBeInstanceOf(Error);
+  expect((failed as { code?: string }).code).toBeUndefined();
+});
+
+it("files a section alone with its default template, reading the sidebar once", async () => {
+  const id = await projectTemplateId("s1");
+  const entries = [
+    {
+      record: {
+        value: { type: "template", id, canvas: "", agents: [own], teamIds: [] },
+      },
+    },
+  ];
+  const { session, local } = fixture(undefined, true, { entries });
+  expect(await namedSetup(session, local, { section: "Review" })).toEqual({
+    groupId: "s1",
+    templateId: id,
+    canvas: "",
+    agents: [own],
+  });
+  expect(session.sidebarPreferences.refresh).toHaveBeenCalledOnce();
+});
+
+it.each([{ writable: false }, { cached: true }])(
+  "holds a section read that isn't live, with no code: %o",
+  async (store) => {
+    const { session, local } = fixture(undefined, true, store);
+    const failed = await namedSetup(session, local, { section: "s1" }).catch(
+      (e: unknown) => e,
+    );
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as { code?: string }).code).toBeUndefined();
+  },
+);
+
+it("reads unloaded teams again, then holds the channel with no code instead of dropping them", async () => {
+  channelTemplates.save({
+    name: "Team",
+    teams: ["t1"],
+    agents: [],
+    canvas: "",
+  });
+  const { session, local, teams } = fixture();
+  teams.status = "loading";
+  const failed = await namedSetup(session, local, { template: "Team" }).catch(
+    (e: unknown) => e,
+  );
+  expect(local.refresh).toHaveBeenCalledOnce();
   expect(failed).toBeInstanceOf(Error);
   expect((failed as { code?: string }).code).toBeUndefined();
 });

@@ -2711,7 +2711,14 @@ export function createRelaySession(
       throw new Error("Pass setup, or section and template, not both.");
     if (!channelSetup)
       throw new Error("Template setup is unavailable on this host");
-    const key = JSON.stringify(input);
+    const key = JSON.stringify([
+      canonicalDetailsName(input.name),
+      input.visibility,
+      input.description,
+      input.ttlSeconds,
+      section,
+      template,
+    ]);
     let pending = naming.get(key);
     if (!pending) {
       pending = (async () =>

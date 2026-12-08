@@ -360,9 +360,11 @@ export function defaultsRevision(kit: { entries: readonly KitEntry[] }) {
 export async function loadWorkspaceDefaults(
   session: RelaySession,
   projectId: string,
+  /** The caller just refreshed the sidebar itself. */
+  refreshed = false,
 ) {
   const store = session.sidebarPreferences;
-  await store.refresh();
+  if (!refreshed) await store.refresh();
   const preferences = store.snapshot();
   if (!store.writable || preferences.status !== "ready" || preferences.cached)
     throw new Error(
@@ -482,13 +484,18 @@ export async function loadChatSetup(
 export async function loadChannelSetup(
   session: RelaySession,
   projectId: string,
+  refreshed = false,
 ): Promise<{
   templateId: string;
   canvas: string;
   agents: string[];
   skipped: string[];
 }> {
-  const { template, entries } = await loadWorkspaceDefaults(session, projectId);
+  const { template, entries } = await loadWorkspaceDefaults(
+    session,
+    projectId,
+    refreshed,
+  );
   if (!template) return { templateId: "", canvas: "", agents: [], skipped: [] };
   const defaults = channelDefaults(template, entries);
   return {
