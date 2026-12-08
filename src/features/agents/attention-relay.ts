@@ -6,6 +6,10 @@
 // finds the channel, decides which agents use it and keeps the device record
 // as their mirror.
 import {
+  ATTENTION_SCHEMA,
+  ATTENTION_SCHEMA_V2,
+  attentionSchema,
+  isCalendarTimer,
   OBJECT_LIMIT,
   validateObject,
   type AttentionObject,
@@ -31,9 +35,7 @@ import type {
 } from "../relay/artifact-sync";
 
 export const ATTENTION_TYPE = "buzz.agent-attention";
-export const ATTENTION_SCHEMA = "agent-attention/v1";
-/** v1 plus calendar timers (a timer's `schedule`). Read, not yet written. */
-export const ATTENTION_SCHEMA_V2 = "agent-attention/v2";
+export { ATTENTION_SCHEMA, ATTENTION_SCHEMA_V2 };
 /** The largest record content (`validateObject`'s storage bound). */
 const CONTENT_BYTES = 65_535;
 /** Heads of the type a writer lets the channel hold, valid or not: the
@@ -117,30 +119,12 @@ const checked = (check: () => string | undefined) => {
   }
 };
 
-const calendar = (value: unknown) =>
-  !!value &&
-  typeof value === "object" &&
-  (value as { type?: unknown }).type === "timer" &&
-  (value as { schedule?: unknown }).schedule !== undefined;
-
-/** Why `value` has no `agent-attention/v1` form, or undefined: v1 defines
- * interval timers only. Calendar timers are `agent-attention/v2`, which this
- * build reads but does not write yet, so builds without a v2 reader never
- * meet one. */
-const unstorable = (value: unknown) =>
-  calendar(value)
+/** Why a v1 record's `value` is not v1, or undefined: v1 defines interval
+ * timers only. */
+const notV1 = (value: unknown) =>
+  isCalendarTimer(value)
     ? `Calendar timers are not part of ${ATTENTION_SCHEMA}`
     : undefined;
-
-/** Throws when `value` can't be written as an `agent-attention/v1` record:
- * a calendar timer, even one read from a v2 record, can only be removed. */
-const assertStorable = (slug: string, value: AttentionValue) => {
-  if (unstorable(value))
-    throw new AttentionError(
-      "invalid",
-      `${slug}: This build can't save calendar timers in a community yet. Remove it, or change it from a newer build.`,
-    );
-};
 
 const group = (value: AttentionValue) =>
   value.type === "interest" ? "Interests" : "watches";
@@ -201,7 +185,7 @@ export async function attentionSet(
                   ? "Record content is too large"
                   : (validateObject(slug, fields.value) ??
                     (fields.schema === ATTENTION_SCHEMA
-                      ? unstorable(fields.value)
+                      ? notV1(fields.value)
                       : undefined)),
     );
     const key = slug ?? `invalid/${d}`;
@@ -361,8 +345,6 @@ export async function publishChanges(
     string,
     { prior: string | undefined; head: string | undefined }
   >();
-  // Every change is checked first, so a refused one leaves none published.
-  for (const { slug, value } of changes) if (value) assertStorable(slug, value);
   let current = set;
   for (const change of changes) {
     const prior = current.heads[change.slug];
@@ -421,11 +403,10 @@ export function revision(input: {
   const { channel, d, slug, op, prev, value, tags = [] } = input;
   if ((op === "create") !== (prev === undefined))
     throw new Error("Only a create has no previous revision");
-  if (op !== "delete" && value) assertStorable(slug, value);
   const content =
     op === "delete"
       ? ""
-      : JSON.stringify({ schema: ATTENTION_SCHEMA, slug, value });
+      : JSON.stringify({ schema: attentionSchema(value), slug, value });
   if (encoder.encode(content).length > CONTENT_BYTES)
     throw new AttentionError("invalid", `${slug} is too large to store`);
   return {
