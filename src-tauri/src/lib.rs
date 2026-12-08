@@ -87,6 +87,8 @@ mod mouse_nav;
 mod reshow;
 #[cfg(any(target_os = "macos", test))]
 mod webkit_reaper;
+#[cfg(target_os = "macos")]
+mod writing_tools_affordance;
 
 mod notifications;
 mod os_idle;
@@ -1235,7 +1237,8 @@ pub fn run() {
                     .clone()
                     .filter(|_| tauri::is_dev());
                 if let Err(error) = main.with_webview(move |webview| {
-                    media_context_menu::install(&webview, handle, directory, stream, dev)
+                    media_context_menu::install(&webview, handle, directory, stream, dev);
+                    writing_tools_affordance::install(&webview);
                 }) {
                     eprintln!("Could not prepare the media menu: {error}");
                 }
@@ -1439,6 +1442,12 @@ pub fn run() {
                 if let Some(credentials) = webview.try_state::<credential_service::CredentialService>() {
                     credentials.page_load();
                 }
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                let _ = webview.with_webview(|platform| {
+                    writing_tools_affordance::install(&platform);
+                });
             }
             browser::page_load(webview, payload);
         })
