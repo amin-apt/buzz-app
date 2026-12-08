@@ -2597,3 +2597,18 @@ async fn replacing_another_copys_record_also_retires_the_in_memory_bound_key() {
     let current = owner.state().session.clone().unwrap();
     owner.remove(current).await.unwrap();
 }
+
+#[test]
+fn a_bearer_logout_keeps_its_session_credential_out_of_logs() {
+    let client = reqwest::Client::new();
+    let request = super::legacy_logout_request(
+        client.post("https://identity.example/api/v1/auth/logout"),
+        "legacy-session",
+    )
+    .unwrap()
+    .build()
+    .unwrap();
+    let credential = request.headers().get("X-BB-Session-Credential").unwrap();
+    assert_eq!(credential, "legacy-session");
+    assert!(credential.is_sensitive());
+}

@@ -234,6 +234,13 @@ fn sensitive_header(value: &str) -> Result<reqwest::header::HeaderValue, &'stati
     value.set_sensitive(true);
     Ok(value)
 }
+/// A bearer session's logout carries it only in this header, kept out of logs.
+fn legacy_logout_request(
+    request: reqwest::RequestBuilder,
+    token: &str,
+) -> Result<reqwest::RequestBuilder, &'static str> {
+    Ok(request.header("X-BB-Session-Credential", sensitive_header(token)?))
+}
 /// All recovery requests share this lease; the last one revokes the temporary server session.
 struct TemporarySession(SessionAuthorization);
 impl Drop for TemporarySession {
@@ -2112,10 +2119,7 @@ impl FederatedIdentity {
             auth.authorize(client.post(endpoint.clone()), "POST", &endpoint)
                 .await
         } else {
-            Ok(client.post(endpoint).header(
-                "X-BB-Session-Credential",
-                session.record.session_token.as_str(),
-            ))
+            legacy_logout_request(client.post(endpoint), session.record.session_token.as_str())
         };
         let Ok(request) = request else { return };
         let key = session.key.clone();
