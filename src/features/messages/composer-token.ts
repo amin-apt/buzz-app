@@ -10,6 +10,19 @@ export type ComposerToken = Readonly<
   ) & { readonly [key: string]: JsonValue | undefined }
 >;
 
+const KINDS: readonly string[] = ["folder", "skill"];
+/** A chip of a kind a newer build writes. Readers drop it and keep the text
+ * it stands for, so the chips this build knows still work beside it. */
+export function foreignToken(value: unknown) {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    typeof (value as { kind?: unknown }).kind === "string" &&
+    !KINDS.includes((value as { kind: string }).kind)
+  );
+}
+
 /** Copy only bounded JSON. A provider cannot retain mutable editor metadata or
  * turn a token into a recipient through a label, prototype or callback. */
 export function composerToken(value: unknown): ComposerToken | undefined {

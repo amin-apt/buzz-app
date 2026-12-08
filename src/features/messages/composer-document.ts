@@ -16,6 +16,7 @@ import type { ComposerResource } from "../conversation/contracts";
 import {
   composerToken,
   composerTokenText,
+  foreignToken,
   type ComposerToken,
 } from "./composer-token";
 
@@ -745,8 +746,9 @@ function read(
       ) {
         const token = composerToken(node.attrs.semantic);
         if (
-          !token ||
-          composerTokenText(token) !== node.attrs.source ||
+          (token
+            ? composerTokenText(token) !== node.attrs.source
+            : !foreignToken(node.attrs.semantic)) ||
           ("recipient" in node.attrs && node.attrs.recipient) ||
           ("resource" in node.attrs && node.attrs.resource) ||
           ("pending" in node.attrs && node.attrs.pending)
