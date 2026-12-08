@@ -58,6 +58,7 @@ const martComponent = (picker: HTMLElement) =>
       component?: {
         nextStateTimer?: ReturnType<typeof setTimeout>;
         register?: () => void;
+        setState?: (state: Record<string, unknown>) => void;
       };
     }
   ).component;
@@ -676,6 +677,7 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
   `;
   root?.appendChild(navigationStyle);
   let skinToneObserver: MutationObserver | undefined;
+  let reconnectSkinTone: (() => void) | undefined;
   /** Hide Mart's skin-tone button behind our own trigger, mirroring its state. */
   const proxySkinTone = (
     source: HTMLButtonElement,
@@ -700,14 +702,20 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
       event.stopPropagation();
       source.click();
     });
-    sync();
-    skinToneObserver?.disconnect();
-    skinToneObserver = new MutationObserver(sync);
-    skinToneObserver.observe(source, {
-      attributes: true,
-      childList: true,
-      subtree: true,
-    });
+    const observe = () => {
+      if (!source.isConnected) return;
+      skinToneObserver?.disconnect();
+      menuOpen = source.hasAttribute("aria-selected");
+      skinToneObserver = new MutationObserver(sync);
+      skinToneObserver.observe(source, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+      });
+      sync();
+    };
+    reconnectSkinTone = observe;
+    observe();
   };
   const placeSkinToneInNavigation = (source: HTMLButtonElement) => {
     const navigation = root?.querySelector<HTMLElement>(
@@ -972,6 +980,7 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
     }
     input.dataset.buzzSearchReady = "true";
     input.addEventListener("input", () => {
+      if (handlers.disposed) return;
       if (!handlers.restoringQuery) {
         handlers.pendingSelection = undefined;
         handlers.searchSelection.current = undefined;
@@ -1032,9 +1041,11 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
       attributeFilter: ["aria-selected"],
     });
   let currentHost = host;
+  let lease = 1;
   const destroy = () => {
     observer.disconnect();
     skinToneObserver?.disconnect();
+    skinToneObserver = undefined;
     themeObserver.disconnect();
     picker.remove();
     clearTimeout(martComponent(picker)?.nextStateTimer);
@@ -1050,8 +1061,8 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
     SearchIndex.search = martSearch;
     SearchIndex.reset();
   };
-  const detachToCache = () => {
-    if (handlers.disposed) return;
+  const detachLease = (ownerLease: number) => {
+    if (ownerLease !== lease || handlers.disposed) return;
     const input = root?.querySelector<HTMLInputElement>('input[type="search"]');
     const hadSearch = Boolean(input?.value);
     if (input) handlers.searchChange(input.value);
@@ -1068,6 +1079,7 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
     handlers.disposed = true;
     observer.disconnect();
     skinToneObserver?.disconnect();
+    skinToneObserver = undefined;
     themeObserver.disconnect();
     if (root?.activeElement) currentHost.focus({ preventScroll: true });
     picker.remove();
@@ -1091,6 +1103,7 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
         values,
         destroy,
         attach(nextHost, next) {
+          const nextLease = ++lease;
           currentHost = nextHost;
           Object.assign(handlers, next, {
             promptedEmoji: undefined,
@@ -1099,8 +1112,18 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
               ? next.searchSelection.current?.emoji
               : undefined,
             restoringQuery: false,
-            disposed: false,
+            disposed: true,
           });
+          const inp = root?.querySelector<HTMLInputElement>(
+            'input[type="search"]',
+          );
+          if (inp?.value) {
+            handlers.restoringQuery = true;
+            inp.value = "";
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+            handlers.restoringQuery = false;
+          }
+          handlers.disposed = false;
           syncAppearance();
           themeObserver.observe(documentRoot, {
             attributes: true,
@@ -1116,23 +1139,21 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
           }
           (picker as { disconnected?: boolean }).disconnected = false;
           nextHost.appendChild(picker);
-          martComponent(picker)?.register?.();
-          // Re-wire skin-tone observer & clear any previous scroll position
+          const component = martComponent(picker);
+          component?.register?.();
+          component?.setState?.({
+            pos: [-1, -1],
+            keyboard: false,
+            showSkins: null,
+            tempSkin: null,
+          });
           const scroll = root?.querySelector<HTMLElement>(".scroll");
           if (scroll && scroll.scrollTop !== 0) scroll.scrollTop = 0;
-          const inp = root?.querySelector<HTMLInputElement>(
-            'input[type="search"]',
-          );
-          if (inp?.value) {
-            handlers.restoringQuery = true;
-            inp.value = "";
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-            handlers.restoringQuery = false;
-          }
           focusSearch();
+          reconnectSkinTone?.();
           if (handlers.autoFocus) inp?.focus();
           active = dismiss;
-          return detachToCache;
+          return () => detachLease(nextLease);
         },
       };
     } else {
@@ -1140,9 +1161,10 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
     }
   };
   function dismiss() {
-    detachToCache();
+    detachLease(lease);
     handlers.close();
   }
+  const initialLease = lease;
   host.appendChild(picker);
   focusSearch();
   active = dismiss;
@@ -1194,5 +1216,5 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
   };
   // Search also caches results after deletion/replacement; recreate rather than update.
   SearchIndex.reset();
-  return detachToCache;
+  return () => detachLease(initialLease);
 }
