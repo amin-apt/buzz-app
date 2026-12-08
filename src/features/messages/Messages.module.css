@@ -785,20 +785,38 @@ html[data-keyboard-navigation] .authorLink:focus-visible {
 .mediaDisclosure > button {
   pointer-events: auto;
 }
-/* A crowded forwarded grid keeps its label in the flow before the previews.
-   Use the card's end padding without changing the grid's inline measure. */
 .mediaGroup[data-disclosure-row]:not([data-collapsed]) > .mediaDisclosure {
-  inline-size: calc(100% + var(--space-3));
-  max-inline-size: none;
-  margin-inline-end: calc(-1 * var(--space-3));
   margin-block-start: calc(-1 * var(--space-2));
   margin-block-end: var(--space-1);
 }
-:where(.mediaGroup[data-disclosure-row]) > .mediaDisclosure > button {
+/* Give the disclosure its own row. In a very narrow card, use the message's
+   padding too, so the text can wrap at word boundaries beside the caret.
+   The gallery and caption keep their existing measure. */
+:is(
+  .mediaGroup[data-disclosure-row]:not([data-collapsed]),
+  [data-forwarded-attachments] > .mediaGroup[data-media-grid][data-collapsed]
+) > .mediaDisclosure {
+  --disclosure-row-inset: clamp(
+    var(--space-3),
+    calc((6 * var(--text-caption) - 100%) / 2),
+    calc(var(--space-3) + var(--message-inline-padding, 0px))
+  );
+  max-inline-size: calc(100% + 2 * var(--disclosure-row-inset));
+  margin-inline: calc(-1 * var(--disclosure-row-inset));
+}
+:where(
+    .mediaGroup[data-disclosure-row],
+    [data-forwarded-attachments] > .mediaGroup[data-media-grid][data-collapsed]
+  )
+  > .mediaDisclosure
+  > button {
   justify-content: flex-start;
   text-align: start;
 }
-:where(.mediaGroup[data-disclosure-row])
+:where(
+    .mediaGroup[data-disclosure-row],
+    [data-forwarded-attachments] > .mediaGroup[data-media-grid][data-collapsed]
+  )
   > .mediaDisclosure
   [data-disclosure-label] {
   white-space: normal;
@@ -3294,6 +3312,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   translate: 0 0;
   --message-link: var(--text-message-link);
   --message-inset: var(--space-2);
+  --message-inline-padding: var(--space-4);
   --message-radius: calc(
     var(--text-message) *
     var(--text-message--line-height) /
@@ -3311,7 +3330,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   max-width: 100%;
   min-width: 0;
   margin-top: var(--space-1);
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--message-inline-padding);
   border-radius: var(--message-radius);
   background: var(--surface-message);
   color: var(--text-standard);
@@ -3319,6 +3338,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 }
 /* Compact is a flat list without a bubble surface; see the flat list rules. */
 :where(html[data-message-density="compact"]) .messageBubble {
+  --message-inline-padding: 0px;
   --surface-message: transparent;
   --surface-message-hover: transparent;
   margin-top: 0;

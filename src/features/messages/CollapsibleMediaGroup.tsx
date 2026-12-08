@@ -67,7 +67,7 @@ export function CollapsibleMediaGroup({
 
     const row = container.closest<HTMLElement>(`.${styles.message}`);
     let toolbar: HTMLElement | null = null;
-    const place = () => {
+    const place = (layout = true) => {
       const next =
         row?.querySelector<HTMLElement>("[data-message-actions]") ?? null;
       if (next !== toolbar) {
@@ -82,11 +82,13 @@ export function CollapsibleMediaGroup({
           });
         }
       }
-      placeMediaDisclosure(container, images, overlay, row, toolbar);
+      placeMediaDisclosure(container, images, overlay, row, toolbar, layout);
     };
-    const resize = new ResizeObserver(place);
+    const resize = new ResizeObserver((entries) =>
+      place(entries.some(({ target }) => target !== toolbar)),
+    );
     const placeOverlay = () => {
-      if (!container.hasAttribute("data-disclosure-row")) place();
+      if (!container.hasAttribute("data-disclosure-row")) place(false);
     };
     const actionPosition = new MutationObserver(placeOverlay);
     let previews: Element[] = [];
@@ -103,8 +105,25 @@ export function CollapsibleMediaGroup({
     };
     resize.observe(container);
     if (row) resize.observe(row);
-    const mutations = new MutationObserver(refreshPreviews);
+    const attachments = images.hasAttribute("data-image-grid")
+      ? container.closest("[data-forwarded-attachments]")
+      : null;
+    const card = attachments?.parentElement;
+    if (card) {
+      const history = card.closest("[data-message-scroller]");
+      if (history) resize.observe(history);
+      for (const child of card.children) {
+        if (child !== attachments) resize.observe(child);
+      }
+    }
+    const mutations = new MutationObserver((records) => {
+      if (records.some(({ target }) => target === images)) refreshPreviews();
+      else if (records.some(({ target }) => target === card)) place();
+      else if (records.some(({ target }) => overlay.contains(target))) place();
+      else placeOverlay();
+    });
     mutations.observe(images, { childList: true, subtree: true });
+    if (card) mutations.observe(card, { childList: true });
     mutations.observe(overlay, {
       childList: true,
       characterData: true,
@@ -115,10 +134,11 @@ export function CollapsibleMediaGroup({
     row?.addEventListener("toggle", placeOverlay, true);
     row?.addEventListener("animationend", placeOverlay);
     const fonts = container.ownerDocument.fonts;
-    fonts?.addEventListener("loadingdone", place);
+    const placeAfterFontLoad = () => place();
+    fonts?.addEventListener("loadingdone", placeAfterFontLoad);
     refreshPreviews();
     return () => {
-      fonts?.removeEventListener("loadingdone", place);
+      fonts?.removeEventListener("loadingdone", placeAfterFontLoad);
       resize.disconnect();
       mutations.disconnect();
       actionPosition.disconnect();
@@ -133,6 +153,7 @@ export function CollapsibleMediaGroup({
       ref={group}
       className={styles.mediaGroup}
       data-collapsed={collapsed || undefined}
+      data-media-grid={grid || undefined}
     >
       <div
         ref={disclosure}

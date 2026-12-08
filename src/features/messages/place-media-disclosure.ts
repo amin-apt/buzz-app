@@ -43,7 +43,7 @@ function surroundingTargets(
   surface: HTMLElement,
   overlay: HTMLElement,
   toolbar: HTMLElement | null,
-  position: (rect: DOMRect) => Position,
+  position: (rect: DOMRect, element?: Element) => Position,
   bounds: Position,
 ) {
   const clips = new Map<Element, Position>();
@@ -57,7 +57,7 @@ function surroundingTargets(
       clips.set(element, outer);
       return outer;
     }
-    const rect = position(element.getBoundingClientRect());
+    const rect = position(element.getBoundingClientRect(), element);
     const start =
       overflowX === "visible" ? outer.start : Math.max(outer.start, rect.start);
     const end =
@@ -92,7 +92,7 @@ function surroundingTargets(
     // fragment separately so folded caption text doesn't reserve invisible space.
     const clip = clipFor(element.parentElement ?? surface);
     return Array.from(element.getClientRects(), (rect) => {
-      const target = position(rect);
+      const target = position(rect, element);
       const start = Math.max(target.start, clip.start);
       const top = Math.max(target.top, clip.top);
       return {
@@ -141,24 +141,13 @@ function clippingBounds(element: HTMLElement) {
   );
 }
 
-function labelWidth(label: HTMLElement, wrapped: boolean) {
-  const text = label.ownerDocument.createRange();
-  text.selectNodeContents(label);
-  if (!wrapped) return text.getBoundingClientRect().width;
-  // Read the unwrapped width when reconsidering a reserved row after resize.
-  // Using its wrapped width would immediately move it back above the caption.
-  label.style.whiteSpace = "nowrap";
-  const width = text.getBoundingClientRect().width;
-  label.style.removeProperty("white-space");
-  return width;
-}
-
 export function placeMediaDisclosure(
   group: HTMLElement,
   list: HTMLElement,
   overlay: HTMLElement,
   row: HTMLElement | null,
   toolbar: HTMLElement | null,
+  layout: boolean,
 ) {
   const button = overlay.querySelector("button");
   const icon = button?.querySelector("svg");
@@ -168,50 +157,123 @@ export function placeMediaDisclosure(
   const first = previews[0];
   if (!button || !icon || !label || !content || !first) return;
 
+  const card = group.closest("[data-forwarded-attachments]")?.parentElement;
+  const gridCard = card && list.hasAttribute("data-image-grid") ? card : null;
+  const reserved = group.hasAttribute("data-disclosure-row");
+  if (reserved && !layout) return;
+  const reserve = () => group.setAttribute("data-disclosure-row", "");
+  const place = (candidate: Position) => {
+    updatePosition(overlay, candidate);
+    if (reserved) group.removeAttribute("data-disclosure-row");
+  };
+
   const frame = group.getBoundingClientRect();
   const listStyle = getComputedStyle(list);
+  const galleryRect = gridCard && list.getBoundingClientRect();
+  // Measure where the gallery would be without its disclosure row. Removing
+  // the row to measure would shrink the scroller under the reader.
+  const reservedHeight =
+    reserved && galleryRect
+      ? galleryRect.top -
+        frame.top -
+        Number.parseFloat(listStyle.marginBlockStart)
+      : 0;
   const rtl = listStyle.direction === "rtl";
-  const position = (rect: DOMRect): Position => ({
+  const belowDisclosure = (element?: Element) =>
+    element &&
+    card?.contains(element) &&
+    group.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING;
+  const position = (rect: DOMRect, element?: Element): Position => ({
     start: rtl ? frame.right - rect.right : rect.left - frame.left,
-    top: rect.top - frame.top,
+    top:
+      rect.top -
+      frame.top -
+      (reservedHeight && belowDisclosure(element) ? reservedHeight : 0),
     width: rect.width,
     height: rect.height,
   });
-  const preview = position(first.getBoundingClientRect());
+  const preview = position(first.getBoundingClientRect(), first);
   if (!preview.width || !preview.height) return;
   const style = getComputedStyle(button);
   // The inline Button's padding supplies the same spacing as the media inset.
   const inset = Number.parseFloat(style.paddingInlineStart);
   const minimum = Number.parseFloat(style.minBlockSize);
-  const reserved = group.hasAttribute("data-disclosure-row");
+  const text = label.ownerDocument.createRange();
+  text.selectNodeContents(label);
+  if (reserved) {
+    overlay.style.blockSize = `${overlay.getBoundingClientRect().height}px`;
+    label.style.whiteSpace = "nowrap";
+  }
+  const textWidth = text.getBoundingClientRect().width;
+  if (reserved) {
+    label.style.removeProperty("white-space");
+    overlay.style.removeProperty("block-size");
+  }
+  const iconBounds = icon.getBoundingClientRect();
   const width = Math.ceil(
-    labelWidth(label, reserved) +
-      icon.getBoundingClientRect().width +
+    textWidth +
+      iconBounds.width +
       Number.parseFloat(getComputedStyle(content).columnGap) +
       inset +
       Number.parseFloat(style.paddingInlineEnd),
   );
-  const card = group.closest("[data-forwarded-attachments]")?.parentElement;
-  const gridCard = card && list.hasAttribute("data-image-grid") ? card : null;
-  const clip = gridCard && clippingBounds(group);
-  if (gridCard && clip) {
-    const cardBox = gridCard.getBoundingClientRect();
-    const available =
-      Math.min(clip.right, cardBox.right) - Math.max(clip.left, cardBox.left);
-    // Every overlay position has the same inline limit. Reserving this row
-    // depends on width, so hover and vertical scrolling cannot change layout.
-    if (available > 0 && width > available) {
-      if (!reserved) group.setAttribute("data-disclosure-row", "");
-      return;
-    }
-  }
-  if (reserved) group.removeAttribute("data-disclosure-row");
-  const height = reserved ? minimum : button.getBoundingClientRect().height;
+  const height = reserved
+    ? Math.max(
+        minimum,
+        Math.max(Number.parseFloat(style.lineHeight), iconBounds.height) +
+          Number.parseFloat(style.paddingBlockStart) +
+          Number.parseFloat(style.paddingBlockEnd),
+      )
+    : button.getBoundingClientRect().height;
   const normal = {
     start: preview.start + inset,
     top: preview.top + inset,
-    width: Math.min(width, Math.max(minimum, preview.width - 2 * inset)),
+    width: gridCard
+      ? width
+      : Math.min(width, Math.max(minimum, preview.width - 2 * inset)),
     height,
+  };
+  const visible = gridCard && position(clippingBounds(group));
+  const gallery = galleryRect && position(galleryRect, list);
+  const cardBounds = gridCard && position(gridCard.getBoundingClientRect());
+  if (cardBounds) cardBounds.height -= reservedHeight;
+  const history = gridCard?.closest("[data-message-scroller]");
+  if (visible && cardBounds) {
+    const available =
+      Math.min(
+        visible.start + visible.width,
+        cardBounds.start + cardBounds.width,
+      ) - Math.max(visible.start, cardBounds.start);
+    if (width > available || height > visible.height) {
+      if (layout) reserve();
+      return;
+    }
+  }
+  const scroll = history?.scrollTop ?? 0;
+  const remaining = history
+    ? Math.max(
+        0,
+        history.scrollHeight - reservedHeight - history.clientHeight - scroll,
+      )
+    : 0;
+  const reachable = (candidate: Position) => {
+    if (!visible || !gallery) return true;
+    // The gallery and control need to share the scrollport. Work in gallery
+    // coordinates so scrolling a row past the edge cannot reflow the history.
+    // For a gallery taller than history, use its first preview as the anchor.
+    const anchor = gallery.height <= visible.height ? gallery : preview;
+    const top = Math.min(candidate.top, anchor.top);
+    const bottom = Math.max(
+      candidate.top + candidate.height,
+      anchor.top + anchor.height,
+    );
+    return (
+      candidate.start >= visible.start &&
+      candidate.start + candidate.width <= visible.start + visible.width &&
+      bottom - top <= visible.height &&
+      top + scroll >= visible.top &&
+      bottom - remaining <= visible.top + visible.height
+    );
   };
 
   const previewsInRow = new Set([
@@ -219,13 +281,13 @@ export function placeMediaDisclosure(
     ...(row?.querySelectorAll("[data-media-preview]") ?? []),
   ]);
   const media = Array.from(previewsInRow, (item) =>
-    position(item.getBoundingClientRect()),
+    position(item.getBoundingClientRect(), item),
   );
 
   const controls = Array.from(previewsInRow).flatMap((item) =>
     Array.from(
       item.querySelectorAll("[data-video-controls], button"),
-      (control) => position(control.getBoundingClientRect()),
+      (control) => position(control.getBoundingClientRect(), control),
     ),
   );
   const anchor = row?.querySelector("[data-message-action-anchor]");
@@ -245,9 +307,9 @@ export function placeMediaDisclosure(
     candidate.start + candidate.width <= preview.start + preview.width &&
     candidate.top >= preview.top &&
     candidate.top + candidate.height <= preview.top + preview.height;
-  if (!clears(normal) || !fitsOnPreview(normal)) {
+  if (!clears(normal) || !fitsOnPreview(normal) || !reachable(normal)) {
     const surface = card ?? row ?? group;
-    const bounds = position(surface.getBoundingClientRect());
+    const bounds = cardBounds ?? position(surface.getBoundingClientRect());
     if (!bounds.width) return;
     const nearby = surroundingTargets(
       surface,
@@ -258,13 +320,14 @@ export function placeMediaDisclosure(
     );
     const clearsNearby = (candidate: Position) =>
       clears(candidate) && !nearby.some((item) => overlaps(candidate, item));
-    if (clearsNearby(normal)) {
-      updatePosition(overlay, normal);
+    if (!gridCard && clearsNearby(normal)) {
+      place(normal);
       return;
     }
     const fits = (candidate: Position) =>
       candidate.start >= bounds.start &&
       candidate.start + candidate.width <= bounds.start + bounds.width &&
+      reachable(candidate) &&
       (!card ||
         (candidate.top >= bounds.top &&
           candidate.top + candidate.height <= bounds.top + bounds.height));
@@ -285,9 +348,7 @@ export function placeMediaDisclosure(
     );
     if (besidePreview) placed = besidePreview;
     else {
-      if (gridCard && clip) {
-        const gallery = position(list.getBoundingClientRect());
-        const visible = position(clip);
+      if (gridCard && gallery && visible) {
         const below = {
           ...beside,
           start: Math.max(
@@ -301,15 +362,11 @@ export function placeMediaDisclosure(
           ),
           top: gallery.top + gallery.height + inset,
         };
-        const navigation = gridCard
-          .closest("[data-message-scroller]")
-          ?.parentElement?.querySelector<HTMLElement>("[data-jump-to-latest]");
+        const navigation = history?.parentElement?.querySelector<HTMLElement>(
+          "[data-jump-to-latest]",
+        );
         if (
           fits(below) &&
-          below.start >= visible.start &&
-          below.start + below.width <= visible.start + visible.width &&
-          below.top >= visible.top &&
-          below.top + below.height <= visible.top + visible.height &&
           clearsNearby(below) &&
           !media.some((item) => overlaps(below, item)) &&
           (!navigation ||
@@ -317,7 +374,7 @@ export function placeMediaDisclosure(
             getComputedStyle(navigation).visibility !== "visible" ||
             !overlaps(below, position(navigation.getBoundingClientRect())))
         ) {
-          updatePosition(overlay, below);
+          place(below);
           return;
         }
       }
@@ -344,8 +401,12 @@ export function placeMediaDisclosure(
           ...normal,
           top: preview.top + Math.min(inset, preview.height / 2 - height - 1),
         };
-        if (fitsOnPreview(corner) && clearsNearby(corner)) {
-          updatePosition(overlay, corner);
+        if (
+          fitsOnPreview(corner) &&
+          reachable(corner) &&
+          clearsNearby(corner)
+        ) {
+          place(corner);
           return;
         }
       }
@@ -386,12 +447,15 @@ export function placeMediaDisclosure(
           break;
         }
       }
-      if (!freePosition) return;
+      if (!freePosition) {
+        if (gridCard && layout) reserve();
+        return;
+      }
       placed = freePosition;
     }
   }
 
-  updatePosition(overlay, placed);
+  place(placed);
 }
 
 function updatePosition(overlay: HTMLElement, placed: Position) {
