@@ -270,6 +270,21 @@ fn delete_key(handle: &str, mode: DpopMode) -> Result<(), &'static str> {
         Err(_) => Err("device-key-cleanup-required"),
     }
 }
+/// Deletes the key `handle` names for a stored session that is being wiped
+/// without being restored. Blocks; never call it on an async worker.
+#[cfg(target_os = "macos")]
+pub(super) fn retire_stored(handle: &str, mode: DpopMode) -> Result<(), &'static str> {
+    // A handle this host did not mint names nothing of ours to delete.
+    if !valid_handle(handle) {
+        return Ok(());
+    }
+    delete_key(handle, mode)
+}
+/// No key can have been created here, so none is stored.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn retire_stored(_: &str, _: DpopMode) -> Result<(), &'static str> {
+    Ok(())
+}
 impl Drop for DeviceKey {
     /// Best effort for a key no stored record adopted. On an async runtime the
     /// deletion goes to the blocking pool, so a drop never stalls a worker.

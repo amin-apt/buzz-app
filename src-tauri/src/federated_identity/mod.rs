@@ -268,6 +268,23 @@ fn revoke_detached(auth: SessionAuthorization) {
         let _ = tokio::task::spawn_blocking(move || drop(auth)).await;
     });
 }
+/// Deletes the device key a stored session record names, for a wipe that
+/// removes the record without restoring it: nothing else names the key then.
+/// A record that does not parse, or names no key, has none to delete.
+fn retire_stored_key(raw: &[u8]) -> Result<(), &'static str> {
+    #[derive(Deserialize)]
+    struct Stored {
+        device_key: Option<String>,
+        dpop_mode: Option<config::DpopMode>,
+    }
+    match serde_json::from_slice::<Stored>(raw) {
+        Ok(Stored {
+            device_key: Some(handle),
+            dpop_mode: Some(mode),
+        }) => dpop::retire_stored(&handle, mode),
+        _ => Ok(()),
+    }
+}
 /// Deletes only a native-owned key no current secure record references. Read failure keeps it.
 fn retire_unreferenced(store: &dyn Store, key: &dpop::DeviceKey) -> Result<(), &'static str> {
     let referenced = match store.read()? {
