@@ -160,6 +160,32 @@ it("keeps the chooser in the channel when the agent also works in a thread", () 
   ).toHaveAttribute("aria-haspopup");
   expect(screen.queryByRole("button", { name: /^Stop Agent/ })).toBeNull();
 });
+it("keeps the chooser in the channel when a remote agent types in the channel and a thread", () => {
+  const f = fixture();
+  const roster = { agents: [{ pubkey: agent, place: "elsewhere" }] };
+  const elsewhere = {
+    subscribe: () => () => {},
+    snapshot: () => roster,
+    interruptible: () => true,
+    interrupt: vi.fn(async () => true),
+  } as unknown as Agents;
+  f.update([{ pubkey: agent, channelId: "channel" }, entry(agent, root)]);
+  render(
+    <AgentsContext.Provider value={elsewhere}>
+      <TypingIndicator
+        session={f.session}
+        channelId="channel"
+        inFlow
+        openActivity={() => true}
+        canOpenActivity={() => true}
+      />
+    </AgentsContext.Provider>,
+  );
+  expect(
+    screen.getByRole("button", { name: "Activity: Agent working" }),
+  ).toHaveAttribute("aria-haspopup");
+  expect(screen.queryByRole("button", { name: /^Stop Agent/ })).toBeNull();
+});
 
 it("stops the exact controllable request from the general popover and permits retry after failure", async () => {
   const f = fixture();

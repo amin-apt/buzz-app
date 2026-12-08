@@ -691,8 +691,16 @@ export const TypingIndicator = memo(function TypingIndicator({
     workingRequests(activity, firstAgent, channelId, threadRootId).filter(
       (ids) => !ids.some((id) => presentedRequests.has(`${firstAgent}\n${id}`)),
     ).length > 1;
-  const single =
-    singleRequests?.length === 1 && !otherWork ? singleRequests[0] : undefined;
+  // The channel's own cue shows only top-level work; a Stop for a thread there
+  // would end work the bubble does not show, so that keeps the chooser too.
+  const shown = (request: NonNullable<typeof singleRequests>[number]) =>
+    threadRootId || !inFlow
+      ? true
+      : request.work
+        ? !request.work.thread
+        : !request.threadRootId;
+  const only = singleRequests?.length === 1 ? singleRequests[0] : undefined;
+  const single = only && !otherWork && shown(only) ? only : undefined;
   const singleOpen =
     firstAgent && single
       ? activityRequest(firstAgent, single.work, single.threadRootId)
