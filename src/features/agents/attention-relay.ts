@@ -342,24 +342,17 @@ export async function publishChanges(
   io: Readonly<{ send: RevisionSender; read: SnapshotRead }>,
   set: AttentionSet,
   changes: readonly AttentionEdit[],
-  /** `restore`: whether an added object may restore a removed record (see
-   * `publishChange`). `replaced` collects each write as it lands, so a
-   * caller knows what landed before one failed. */
-  options: Readonly<{
-    restore?: boolean;
-    replaced?: Map<
-      string,
-      { prior: string | undefined; head: string | undefined }
-    >;
-  }> = {},
 ): Promise<Replaced> {
-  const { restore = true, replaced = new Map() } = options;
+  const replaced = new Map<
+    string,
+    { prior: string | undefined; head: string | undefined }
+  >();
   // Every change is checked first, so a refused one leaves none published.
   for (const { slug, value } of changes) if (value) assertStorable(slug, value);
   let current = set;
   for (const change of changes) {
     const prior = current.heads[change.slug];
-    const head = await publishChange(io, current, change, restore);
+    const head = await publishChange(io, current, change);
     replaced.set(change.slug, { prior: prior?.id, head: head?.id });
     const { [change.slug]: _, ...heads } = current.heads;
     current = {
@@ -513,9 +506,6 @@ export async function publishChange(
   io: Readonly<{ send: RevisionSender; read: SnapshotRead }>,
   set: AttentionSet,
   change: Readonly<{ slug: string; value: AttentionValue | null }>,
-  /** Whether an added object may restore a removed record of its slug; a
-   * move never does, as another writer removed it since. */
-  restore = true,
 ): Promise<RelayHead | null> {
   const { slug, value } = change;
   // It can't check what a record it skipped holds, so only a removal may
@@ -611,11 +601,6 @@ export async function publishChange(
       `${slug} was retired on the relay; choose another ID`,
     );
   if (tag(current, "op") === "delete") {
-    if (!restore)
-      throw new AttentionError(
-        "conflict",
-        `${slug} was removed from its community since this device last held it`,
-      );
     const deleted = headOf(current, d);
     const restored = await send(
       revision({
@@ -685,34 +670,54 @@ export type AttentionMigration = Readonly<{
   skipped: readonly string[];
 }>;
 
-/** What a move of `attention` writes over `set`, the set of an attention
- * channel the agent is not in yet (Turning relay storage on, step 2). It
- * never overwrites or removes another writer's record: it adds what the
- * community lacks, and changes or removes only a record whose head is still
- * one this device's own move wrote (`mine`, by slug), as a move that stopped
- * part way leaves it. Anything else there, another value, an object this
- * device lacks (but an Interest a watch here names) or a record it can't
- * read, is another device's move: it throws, and nothing is written. */
-export function moveWrites(
+/** What makes `set`, the set of an attention channel the agent is not in
+ * (Turning relay storage on, step 2), equal to `attention`. Nothing reads a
+ * channel its agent is not in, so the move writes whatever it takes: what the
+ * community lacks or holds another value of, and the removal of anything else
+ * there, records it can't read included, but an Interest a watch here names. */
+export function stagingWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
-  mine: Readonly<Record<string, string>>,
 ): AttentionEdit[] {
   const found = compareAttention(attention, set);
   const named = namedInterests(attention);
-  const own = (slug: string) =>
-    mine[slug] !== undefined && set.heads[slug]?.id === mine[slug];
-  const removed = found.extra.filter((slug) => !named.has(slug) && own(slug));
-  const others = [
+  return ordered(attention, found, [
+    ...found.different,
+    ...found.extra.filter((slug) => !named.has(slug)),
     ...found.skipped,
-    ...found.extra.filter((slug) => !named.has(slug) && !own(slug)),
-    ...found.different.filter((slug) => set.attention[slug] && !own(slug)),
-  ].sort();
-  if (others.length)
-    throw new AttentionError(
-      "conflict",
-      `another device is moving it there (${others.join(", ")}); it tries again when its community reconnects or after an edit here`,
-    );
+  ]);
+}
+
+/** What finishes this device's switch that stopped after the agent was added
+ * to its channel: a three-way merge of `attention` into `set`, from the set
+ * this device read back before the add (`base`, each slug's head id). A slug
+ * changed here since is written only while the community still holds the
+ * head `base` saw; another writer's change since wins. */
+export function resumeWrites(
+  attention: AgentRecord["attention"],
+  set: AttentionSet,
+  base: Readonly<Record<string, string>>,
+): AttentionEdit[] {
+  const found = compareAttention(attention, set);
+  const named = namedInterests(attention);
+  const unchanged = (slug: string) => set.heads[slug]?.id === base[slug];
+  return ordered(
+    attention,
+    found,
+    [
+      ...found.different,
+      ...found.extra.filter((slug) => !named.has(slug)),
+    ].filter(unchanged),
+  );
+}
+
+/** The writes for `slugs`, each to its value in `attention` or a removal,
+ * after a check that the community stays within its limits. */
+function ordered(
+  attention: AgentRecord["attention"],
+  found: AttentionMigration,
+  slugs: readonly string[],
+): AttentionEdit[] {
   // A writer refuses a change over a limit (NIP-AP Limits): count what the
   // community holds once the move is done, before anything is written.
   const counts = { Interests: 0, watches: 0 };
@@ -726,15 +731,11 @@ export function moveWrites(
       );
   // Removed watches, Interests, watches, then removed Interests, so a move
   // that stops leaves no watch without its Interest.
-  return [
-    ...found.different.flatMap((slug) => {
-      const object = attention[slug];
-      return object ? [{ slug, value: object.value }] : [];
-    }),
-    ...removed.map((slug) => ({ slug, value: null })),
-  ].sort((a, b) =>
-    rank(a) !== rank(b) ? rank(a) - rank(b) : a.slug < b.slug ? -1 : 1,
-  );
+  return slugs
+    .map((slug) => ({ slug, value: attention[slug]?.value ?? null }))
+    .sort((a, b) =>
+      rank(a) !== rank(b) ? rank(a) - rank(b) : a.slug < b.slug ? -1 : 1,
+    );
 }
 
 /** The slug of each Interest a watch in `attention` names. */
