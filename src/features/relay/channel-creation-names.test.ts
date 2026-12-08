@@ -238,3 +238,27 @@ it("lists templates as one stable snapshot until they change, and says when", ()
     f.owner.dispose();
   }
 });
+
+it("keeps concurrent named requests apart when only their labels differ", async () => {
+  channelTemplates.save({ name: "Daily", teams: [], agents: [], canvas: "" });
+  const f = fixture("kit");
+  const create = (labels?: string[]) =>
+    f.owner.session.channelCreation.create({
+      name: "Release",
+      visibility: "private",
+      ...(labels ? { labels } : {}),
+      template: "Daily",
+    });
+  // This relay refuses labels, so a merged request would share one outcome.
+  const labeled = create(["a"]);
+  const plain = create();
+  try {
+    f.release();
+    await expect(labeled).rejects.toThrow("labels");
+    await expect(plain).resolves.toEqual(expect.any(String));
+  } finally {
+    f.release();
+    f.owner.dispose();
+    await Promise.allSettled([labeled, plain]);
+  }
+});
