@@ -9539,7 +9539,9 @@ export class AgentsService extends Service implements Agents {
    * applies to a fresh read of it, and is saved there before here. A
    * `checked` change, an explicit write, reads fresh even when it changes no
    * object, so its checks never pass against an old mirror; run state alone
-   * saves here, even offline. */
+   * saves here, even offline. While the agent's attention moves, every
+   * change waits for the move, the agent's own tool calls included: that
+   * wait is what keeps the move all or nothing. */
   private change(
     key: AgentKey,
     apply: (
@@ -10165,13 +10167,9 @@ export class AgentsService extends Service implements Agents {
           `Fix or remove its unreadable attention first: ${unreadable.join(", ")}`,
         );
       // Nothing reads a channel its agent is not in (Reading attention,
-      // Find), so it is staging: the move makes it exactly this device's
-      // set, whatever an earlier try or another device left there. Only a
-      // record it can't read, which only its owner may remove, stops it.
-      if (Object.keys(back.skipped).length)
-        throw new Error(
-          `Its attention channel holds records this app can't read: ${Object.keys(back.skipped).join(", ")}`,
-        );
+      // Find), so it is staging: the move, as its owner, makes it exactly
+      // this device's set, whatever an earlier try or another device left
+      // there, records this app can't read included.
       const writes = stagingWrites(attention, back);
       if (writes.length) {
         await publish(back, writes);
@@ -10245,7 +10243,17 @@ export class AgentsService extends Service implements Agents {
       // Its runtime keeps running the set it read back until its own first
       // sync, so nothing is held or dropped across the switch.
       this.attentionVerified.set(key, back);
-      this.attentionMoved.set(key, headIds(back));
+      // A run that started here finds its revision in the head the move
+      // wrote for it. A slug the community holds a different value for (its
+      // move came first) is another registration: its run keeps no claim on
+      // it.
+      const differs = new Set(result.different);
+      this.attentionMoved.set(
+        key,
+        Object.fromEntries(
+          Object.entries(headIds(back)).filter(([slug]) => !differs.has(slug)),
+        ),
+      );
       const { attentionJoining: _, ...moved } = mirrored(current, back);
       return { ...moved, attentionStorage: "relay" };
     });

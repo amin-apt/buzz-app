@@ -688,8 +688,13 @@ export function stagingWrites(
     }),
   );
   return ordered(attention, { ...kept, ...attention }, [
-    ...found.different,
-    ...found.extra.filter((slug) => !found.kept.includes(slug)),
+    ...new Set([
+      ...found.different,
+      ...found.extra.filter((slug) => !found.kept.includes(slug)),
+      // A record this app can't read is replaced or removed too: staging is
+      // exactly this device's set.
+      ...found.skipped,
+    ]),
   ]);
 }
 

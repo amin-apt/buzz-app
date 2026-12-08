@@ -1505,19 +1505,18 @@ it("makes a channel its agent isn't in exactly this device's set", async () => {
   }
 });
 
-it("stops a move where its channel holds a record this app can't read", async () => {
+it("removes a record this app can't read from staging, then moves", async () => {
   const f = await relayAttentionSetup({ device: deviceHere() });
   await f.seed("interest/bad", {
     type: "interest",
     instructions: "",
   } as AttentionValue);
-  const before = f.ownerWrites.length;
-  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
-    "Its attention channel holds records this app can't read: interest/bad",
-  );
-  expect(f.ownerWrites).toHaveLength(before);
-  expect(f.roster()).toEqual([viewer]);
-  expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
+  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+    migrated: true,
+  });
+  expect(f.roster()).toEqual([viewer, bot]);
+  expect(f.service.find(bot)?.attentionStorage).toBe("relay");
+  expect(f.live()).toHaveLength(1);
 });
 
 it("holds an edit made during the move, then saves it to the community", async () => {
@@ -2065,6 +2064,28 @@ it("adopts another device's finished move over this device's stopped one, writin
   });
   expect(moved?.attention["interest/theirs"]).toBeDefined();
   expect(f.live()).toHaveLength(2);
+});
+
+it("gives a run here no claim on a record another device's earlier move holds a different value for", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  // Another device moved it first, with its own value.
+  await f.seed("interest/default", {
+    type: "interest",
+    instructions: "Theirs.",
+  });
+  await f.seed("interest/same", { type: "interest", instructions: "Same." });
+  f.members([viewer, bot]);
+  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+    migrated: true,
+    different: ["interest/default"],
+  });
+  const moved = (
+    f.service as unknown as {
+      attentionMoved: Map<string, Record<string, string>>;
+    }
+  ).attentionMoved.get(bot);
+  expect(moved).not.toHaveProperty("interest/default");
+  expect(moved).toHaveProperty("interest/same");
 });
 
 it("a repeated move of an agent already moved leaves its channel's roster alone", async () => {
