@@ -89,39 +89,36 @@ for (const density of ["default", "compact"]) {
         const mark = marks.first();
         if (width === 420) await hoverNeighborToolbar(page, history);
         await hoverRow(page, mark, history);
-        await expect(
-          page.getByRole("button", { name: /^Open thread:/ }).first(),
-        ).toBeVisible();
-        if (density === "compact")
-          await expect(
-            page.getByRole("button", {
-              name: "Open thread: Second thread title",
-              exact: true,
-            }),
-          ).toBeVisible();
+        const previewRows = page.getByRole("button", { name: /^Open thread:/ });
+        const previewRow =
+          density === "compact"
+            ? page.getByRole("button", {
+                name: /^Open thread: Second thread title by /,
+              })
+            : previewRows.first();
+        await expect(previewRow).toBeVisible();
+        await expect(previewRows).toHaveCount(density === "compact" ? 3 : 1);
+        // Crossing from the mark into the card must keep the row actionable.
+        await previewRow.hover();
+        await page.screenshot({
+          path: testInfo.outputPath(`gutter-${density}-${width}-preview.png`),
+        });
         if (width === 860) {
-          await page
-            .getByRole("button", { name: /^Open thread:/ })
-            .first()
-            .click();
-          await expect(page.locator("output")).toContainText("Opened thread");
+          await previewRow.click();
+          await expect(page.locator("output")).toHaveText(
+            `Opened thread ${density === "compact" ? "2".repeat(64) : "activity-3"}`,
+          );
           await page.mouse.move(0, 0);
           // The fixture's output moves history. Finish that reflow before
           // starting a fresh hover rest on the mark at its new position.
           await virtuaIdle(page, history);
           await hoverRow(page, mark, history);
-          await expect(
-            page.getByRole("button", { name: /^Open thread:/ }).first(),
-          ).toBeVisible();
+          await expect(previewRow).toBeVisible();
         }
-        await mark.press("Escape");
-        await expect(
-          page.getByRole("button", { name: /^Open thread:/ }),
-        ).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(previewRows).toHaveCount(0);
         await mark.click();
-        await expect(
-          page.getByRole("button", { name: /^Open thread:/ }),
-        ).toHaveCount(0);
+        await expect(previewRows).toHaveCount(0);
         await expect(
           history.getByRole("button", { name: /^Thread by/ }),
         ).toHaveCount(3);

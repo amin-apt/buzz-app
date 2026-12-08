@@ -12,10 +12,9 @@ import type { RelaySession } from "../relay/session";
 import { useChannelIdentityNames } from "../identity-names/react";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { PreviewCard } from "../../shared/design-system/ui/PreviewCard";
-import { Button } from "../../shared/design-system/ui/Button";
 import { ThreadIcon } from "../../shared/design-system/icons";
 import { avatarMedia } from "../../shared/avatar-source";
-import { formatFullTimestamp } from "../../shared/datetime";
+import { formatTime } from "../../shared/datetime";
 import { useMessageDensity } from "../../shared/theme/message-density";
 import { threadTitleText } from "./thread-title-line";
 import styles from "./GutterMarkRun.module.css";
@@ -93,7 +92,6 @@ export function GutterMarkRun({
   const refreshGap = useRef<() => boolean>(() => true);
   const [preview, setPreview] = useState<string>();
   const trayId = useId();
-  const previewAction = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const focusAfterCollapse = useRef(false);
   const name = (row: ChannelMessage) =>
@@ -102,6 +100,19 @@ export function GutterMarkRun({
       profiles.get(row.authorId)?.name ?? row.authorId.slice(0, 10),
     );
   const title = (row: ChannelMessage) => threadTitleText(row.content);
+  const avatar = (row: ChannelMessage, size: "fill" | "tiny") => (
+    <Avatar
+      alt=""
+      fallback={name(row)}
+      size={size}
+      src={avatarMedia(profiles.get(row.authorId)?.picture, session.media)}
+      shape={
+        agentPubkeys.has(row.authorId) || profiles.get(row.authorId)?.isAgent
+          ? "squircle"
+          : "circle"
+      }
+    />
+  );
   const groups = compact
     ? [{ side: "right" as const, rows }]
     : [
@@ -350,7 +361,8 @@ export function GutterMarkRun({
         return (
           <PreviewCard
             key={side}
-            actionRef={previewAction}
+            className={styles.preview}
+            pointerActions
             aria-label={
               items.length === 1
                 ? `Thread by ${name(item)}`
@@ -360,15 +372,7 @@ export function GutterMarkRun({
             side={side === "left" ? "right" : "left"}
             align="start"
             open={!expanded && preview === side}
-            onOpenChange={(open, details) => {
-              if (
-                open &&
-                details.reason === "trigger-focus" &&
-                focusAfterCollapse.current
-              ) {
-                details.cancel();
-                return;
-              }
+            onOpenChange={(open) => {
               setPreview(open && !expanded ? side : undefined);
             }}
             trigger={
@@ -407,21 +411,7 @@ export function GutterMarkRun({
                 <span className={styles.faces} aria-hidden="true">
                   {items.slice(0, 2).map((row) => (
                     <span key={row.id} className={styles.face}>
-                      <Avatar
-                        alt=""
-                        fallback={name(row)}
-                        size="fill"
-                        src={avatarMedia(
-                          profiles.get(row.authorId)?.picture,
-                          session.media,
-                        )}
-                        shape={
-                          agentPubkeys.has(row.authorId) ||
-                          profiles.get(row.authorId)?.isAgent
-                            ? "squircle"
-                            : "circle"
-                        }
-                      />
+                      {avatar(row, "fill")}
                     </span>
                   ))}
                 </span>
@@ -438,32 +428,28 @@ export function GutterMarkRun({
               </SurfaceButton>
             }
           >
-            <div className={styles.preview}>
-              {items.map((row) => (
-                <div key={row.id} className={styles.previewItem}>
-                  <div className="text-caption text-subtle">
-                    {name(row)} · {formatFullTimestamp(row.createdAt)}
-                  </div>
-                  <div className="text-body">{title(row)}</div>
-                  <div className="text-caption text-subtle">
-                    {row.replyCount}{" "}
-                    {row.replyCount === 1 ? "reply" : "replies"}
-                  </div>
-                  <Button
-                    aria-label={`Open thread: ${title(row)}`}
-                    ref={row.id === item.id ? previewAction : undefined}
-                    size="sm"
-                    variant="subtle"
-                    onClick={() => {
-                      setPreview(undefined);
-                      onOpenThread?.(row.id, row.id);
-                    }}
-                  >
-                    Open thread
-                  </Button>
-                </div>
-              ))}
-            </div>
+            {items.map((row) => (
+              <SurfaceButton
+                key={row.id}
+                type="button"
+                tabIndex={-1}
+                className={styles.previewRow}
+                aria-label={`Open thread: ${title(row)} by ${name(row)}`}
+                onClick={() => {
+                  setPreview(undefined);
+                  onOpenThread?.(row.id, row.id);
+                }}
+              >
+                {avatar(row, "tiny")}
+                <span className={styles.previewBadge} aria-hidden="true">
+                  <ThreadIcon />
+                </span>
+                <span className={styles.previewTitle}>{title(row)}</span>
+                <span className={styles.previewTime}>
+                  {formatTime(row.createdAt)}
+                </span>
+              </SurfaceButton>
+            ))}
           </PreviewCard>
         );
       })}

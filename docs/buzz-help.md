@@ -220,8 +220,10 @@ if that desktop app is up and running.
   typing; their × sends the link as `<…>`.
 - **Thread titles.** In a channel’s **…** menu, choose **Compact rows** (the
   default) or **Gutter marks** for title-only thread roots. This choice is
-  local to your device and channel. Hover a mark to preview it, or click to
-  show its title rows inline. Click the mark again or press Escape to close the rows.
+  local to your device and channel. Hover a mark to preview its title rows.
+  Click a preview row to open its thread, or press Escape to dismiss the card.
+  Click the mark to show its title rows inline. Click the mark again or press
+  Escape to close the rows.
   Command- or Control-click a single mark to open its thread directly.
 - **Message links** open the message in Channels by default. An enabled plugin
   can open a message it recognizes in its own page after Buzz checks access.

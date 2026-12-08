@@ -28,13 +28,15 @@ export type PreviewCardProps = {
   warm?: boolean;
   /** Seam previews use the helpful hint rest before opening. */
   intent?: HoverOpen;
-  className?: string;
+  className?: string | undefined;
   id?: string;
   "aria-label"?: string;
   /** Optional anchor that makes the whole card open the trigger's destination. */
   link?: ReactElement;
   /** First supplemental control or scrollport, reachable with Tab. Not used with link. */
   actionRef?: RefObject<HTMLElement | null>;
+  /** Hover-only actions whose keyboard equivalents live outside this preview. */
+  pointerActions?: boolean;
   /** Keep within the viewport when space is tight; defaults to interactive previews. */
   sticky?: boolean;
   /** "inverse" uses the tooltip's prominent fill, for a short tip about a control. */
@@ -80,7 +82,8 @@ export function PreviewCard({
   id,
   link,
   actionRef,
-  sticky = !!actionRef,
+  pointerActions = false,
+  sticky = !!actionRef || pointerActions,
   tone = "surface",
   "aria-label": label,
 }: PreviewCardProps) {
@@ -203,6 +206,10 @@ export function PreviewCard({
       open={open}
       actionsRef={actions}
       onOpenChange={(next, details) => {
+        if (pointerActions && next && details.reason === "trigger-focus") {
+          details.cancel();
+          return;
+        }
         // Scrolling can briefly stop the trigger from hit-testing under a
         // still pointer: the virtualized timeline sets pointer-events: none
         // while it scrolls. WebKit then reports a mouseleave that the
@@ -327,9 +334,17 @@ export function PreviewCard({
               .filter(Boolean)
               .join(" ")}
             render={link}
-            role={link ? "link" : actionRef ? "dialog" : "tooltip"}
+            role={
+              link
+                ? "link"
+                : actionRef
+                  ? "dialog"
+                  : pointerActions
+                    ? "group"
+                    : "tooltip"
+            }
             aria-modal={actionRef ? false : undefined}
-            data-interactive={actionRef ? "" : undefined}
+            data-interactive={actionRef || pointerActions ? "" : undefined}
             tabIndex={link ? 0 : undefined}
             data-destination={link ? "" : undefined}
             data-tone={tone === "inverse" ? tone : undefined}
