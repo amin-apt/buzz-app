@@ -497,11 +497,17 @@ test("Stop in a top-level mention's thread activity stops its work", async ({
   await expect(
     page.getByText("Stopped Local tester", { exact: true }),
   ).toBeVisible();
-  // The retired live bubble hands keyboard focus on, not to the page.
+  // The retired live bubble hands keyboard focus to a nearby message control.
+  await expect(liveStop).toHaveCount(0);
   await expect(stop).toHaveCount(0);
   await expect
-    .poll(() => page.evaluate(() => document.activeElement?.tagName))
-    .toBe("BUTTON");
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.activeElement?.matches("[data-message-id] button") ?? false,
+      ),
+    )
+    .toBe(true);
   // The agent replied in the thread, so the outcome follows its replies.
   const note = thread.getByRole("button", {
     name: /activity history: Local tester: Stopped/,

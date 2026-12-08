@@ -134,6 +134,33 @@ it("keeps each agent's Stop in the chooser while several work, keeping keyboard 
   ).toHaveAttribute("aria-haspopup");
   expect(screen.queryByRole("button", { name: "Stop Agent" })).toBeNull();
 });
+
+it("keeps the chooser in the channel when the agent also works in a thread", () => {
+  const f = fixture();
+  const { session } = stoppableSession(f);
+  // Its channel work cannot be stopped here; only the thread request can.
+  const { stoppable: _stoppable, ...channelWork } = {
+    ...localWork(agent, "first"),
+    threadRootId: "first",
+  };
+  f.update([], {
+    local: [channelWork, { ...localWork(agent, "second"), thread: true }],
+  });
+  render(
+    <TypingIndicator
+      session={session}
+      channelId="channel"
+      inFlow
+      openActivity={() => true}
+      canOpenActivity={() => true}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Activity: Agent working" }),
+  ).toHaveAttribute("aria-haspopup");
+  expect(screen.queryByRole("button", { name: /^Stop Agent/ })).toBeNull();
+});
+
 it("stops the exact controllable request from the general popover and permits retry after failure", async () => {
   const f = fixture();
   const user = userEvent.setup();
