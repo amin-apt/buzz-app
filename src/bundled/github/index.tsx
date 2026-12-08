@@ -509,8 +509,18 @@ function ObjectPanel({
       ? stateIcons[state as keyof typeof stateIcons]
       : undefined;
   const [owner, repositoryName] = reference.repository.split("/");
-  // Asked to, a failed diff is read again.
+  // Asked to, a failed diff is read again, after the pull request itself: a
+  // head pushed meanwhile is read rather than the one before, and polling
+  // with gh resumes. Only the pull request: the conversation is not read
+  // again for it.
   const [diffAttempt, retryDiff] = useState(0);
+  const retryChanges = useCallback(
+    () =>
+      pullLoad().finally(() => {
+        retryDiff((count) => count + 1);
+      }),
+    [pullLoad],
+  );
   // The store keeps the diff, so a panel opened again shows it at once.
   const readDiff = useCallback<GitHubDiff>(
     (pull) => states.diff(reference.url, pull),
@@ -679,7 +689,7 @@ function ObjectPanel({
             review={gh && { gh, id: files.id }}
             refresh={load}
             visible={showChanges}
-            retry={() => retryDiff((count) => count + 1)}
+            retry={retryChanges}
           />
         </div>
       )}

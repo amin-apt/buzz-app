@@ -2314,12 +2314,15 @@ it("reads a merged pull request's changes by its number", async () => {
 it("stops showing kept changes once GitHub refuses the pull request", async () => {
   const user = userEvent.setup();
   let refused = false;
+  let head = "abc123";
+  let answer: Promise<void> | undefined;
   const gh = vi.fn(async () => {
+    await answer;
     // GitHub refuses the whole query, as under SSO enforcement.
     if (refused) throw new GitHubError("Could not resolve", "NOT_FOUND");
-    return pullData();
+    return pullData({ headRefOid: head });
   });
-  const diff = vi.fn(async () => {
+  const diff = vi.fn(async (_pull: { head: string }, _signal?: AbortSignal) => {
     if (refused) throw new GitHubError("Could not resolve", "NOT_FOUND");
     return patch;
   });
@@ -2349,12 +2352,31 @@ it("stops showing kept changes once GitHub refuses the pull request", async () =
     screen.queryByRole("region", { name: "src/app.ts" }),
   ).not.toBeInTheDocument();
   expect(diff).toHaveBeenCalledTimes(2);
-  // Once GitHub answers again, asking reads it again.
+  // Once GitHub answers again, asking reads it again: at the head pushed
+  // meanwhile, not the one before.
   refused = false;
+  head = "def456";
+  let answered!: () => void;
+  answer = new Promise((resolve) => {
+    answered = resolve;
+  });
   await user.click(screen.getByRole("button", { name: "Retry" }));
+  // Pending while the pull request is read.
+  expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  answered();
   expect(
     await screen.findByRole("region", { name: "src/app.ts" }),
   ).toBeVisible();
+  expect(diff).toHaveBeenLastCalledWith(
+    expect.objectContaining({ head: "def456" }),
+    expect.any(AbortSignal),
+  );
+  expect(
+    diff.mock.calls.filter(([pull]) => pull.head === "abc123"),
+  ).toHaveLength(2);
 });
 
 it("points to GitHub when the changes cannot be shown", async () => {

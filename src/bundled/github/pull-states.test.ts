@@ -2241,6 +2241,7 @@ it("does not let a read pushed out of the kept diffs drop its own later read", a
   await expect(pushedOut).rejects.toThrow("gh auth login");
   expect(states.diffDrops(pr(5))).toBe(0);
   expect(await states.diff(pr(5), args(5))).toBe("diff:h5");
+  expect(readDiff).toHaveBeenCalledTimes(6);
 });
 
 it("drops the other kept diffs when a diff read finds gh unavailable", async () => {
@@ -2281,6 +2282,56 @@ it("shares one diff read for a pull request named in any case", async () => {
   ]);
   expect([lower, upper]).toEqual(["diff", "diff"]);
   expect(readDiff).toHaveBeenCalledTimes(1);
+});
+
+it("forgets an idle diff on time, with nothing open to ask for it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const readDiff = vi.fn(async (p: { head: string }) => {
+    if (p.head === "gone") throw new GhUnavailable("gh auth login");
+    return "diff";
+  });
+  const states = createPullStates(
+    ghFor(() => ({ r0: full() })),
+    readDiff,
+  );
+  const head = { repository: "block/buzz-app", base: "main", head: "abc123" };
+  await states.diff(pull, head);
+  await vi.advanceTimersByTimeAsync(PULL_RETAIN_MS + 1);
+  // Already forgotten, with no read since: gh dropping out has no kept diff
+  // left to drop.
+  const other = "https://github.com/block/buzz-app/pull/8";
+  await expect(states.diff(other, { ...head, head: "gone" })).rejects.toThrow(
+    "gh auth login",
+  );
+  expect(states.diffDrops(pull)).toBe(0);
+});
+
+it("leaves kept diffs be when a stopped refresh then finds gh unavailable", async () => {
+  let fail: ((error: Error) => void) | undefined;
+  const gh = mockGh(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const states = createPullStates(
+    gh,
+    vi.fn(async () => "diff"),
+  );
+  const other = "https://github.com/block/buzz-app/pull/8";
+  await states.diff(other, {
+    repository: "block/buzz-app",
+    base: "main",
+    head: "abc123",
+  });
+  // The last watcher leaves while the refresh reads, which stops it.
+  const unwatch = states.watch(pull, () => {});
+  await vi.waitFor(() => expect(fail).toBeDefined());
+  unwatch();
+  fail?.(new GhUnavailable("gh auth login"));
+  await vi.waitFor(() => expect(gh).toHaveBeenCalledOnce());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(states.diffDrops(other)).toBe(0);
 });
 
 it("keeps only the most recently used diffs and forgets idle ones", async () => {
