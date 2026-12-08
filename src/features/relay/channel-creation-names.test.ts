@@ -335,6 +335,8 @@ it.each([
   { labels: null },
   // biome-ignore lint/suspicious/noSparseArray: a hole is what this rejects
   { labels: [, "a"] },
+  { labels: "ab" },
+  { labels: 5 },
   { system: null },
 ])(
   "rejects an invalid named request alone, not with a valid one it would share a key with: %o",

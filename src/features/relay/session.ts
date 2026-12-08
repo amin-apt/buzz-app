@@ -2723,7 +2723,9 @@ export function createRelaySession(
     const named = (value: unknown) =>
       value === undefined || (typeof value === "string" && !!value.trim());
     const { system, migration } = rest;
-    const labels = rest.labels && [...rest.labels];
+    const labels = Array.isArray(rest.labels)
+      ? Array.from(rest.labels)
+      : rest.labels;
     if (
       !named(section) ||
       !named(template) ||
