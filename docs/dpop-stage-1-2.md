@@ -93,8 +93,9 @@ screens; the other surfaces show the refusal as their request error.
   can stay in the Keychain. There is no startup sweep, because it could delete a
   key that another copy of the app is using to sign in.
 - **Sign out of Buzz** also deletes the stored bound record's device key, and
-  the boot-time wipe does the same for a record it removes. A key whose record
-  is gone for another reason is the unused key described above.
+  the boot-time wipe does the same for a record it removes. If the OS refuses
+  that delete, the wipe still finishes and the key stays as an unused key. A
+  key whose record is gone for another reason is the unused key described above.
 
 ## Enablement precondition
 

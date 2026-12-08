@@ -544,17 +544,19 @@ pub(crate) fn remove_all(root: PathBuf) -> Result<(), String> {
         };
         let _transaction = store.lock()?;
         // A bound session's device key is named only by its record, which the
-        // delete below removes: retire the key first, so a failure leaves the
-        // slot for the retry. An unreadable slot still wipes; it needs neither
-        // its schema nor read permission.
+        // delete below removes, so retire the key first. This is best effort:
+        // a Keychain that refuses the delete must not stop Sign out of Buzz,
+        // and leaves an unused key. An unreadable slot still wipes; it needs
+        // neither its schema nor read permission.
         let session = store
             .bundle()
             .ok()
             .and_then(|(_, mut bundle)| bundle.session.take())
             .map(Zeroizing::new);
         if let Some(session) = session {
-            super::retire_stored_key(session.as_bytes())
-                .map_err(|_| "Federated device key removal failed")?;
+            if let Err(error) = super::retire_stored_key(session.as_bytes()) {
+                eprintln!("A wiped sign-in's device key was not removed: {error}");
+            }
         }
         // The boot owner's durable pending sign-out fences all app activity.
         items::delete(&root, account)?;
