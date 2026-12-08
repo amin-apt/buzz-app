@@ -68,6 +68,8 @@ import { InlineHeader } from "../../shared/design-system/ui/Header";
 import { SearchField } from "../../shared/design-system/ui/SearchField";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
+import { NavigationSectionHeading } from "../../shared/design-system/ui/NavigationSection";
+import { SidebarNavigation } from "../../shared/design-system/ui/SidebarNavigation";
 import { SurfaceButton } from "../../shared/design-system/ui/SurfaceButton";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { readView, writeView } from "../../shared/view-state";
@@ -525,6 +527,7 @@ function AgentAskContent({
   droppedLink: MessageComposerProps["droppedLink"];
 }) {
   const { scope, sidebarPreferences: preferences } = session;
+  const recentChatsId = useId();
   const selectedAgents = useAskAgentList(scope);
   const orderedAgents = [...agents].sort(
     (a, b) =>
@@ -823,32 +826,42 @@ function AgentAskContent({
                 chats.length > 0 && (
                   <AskListFade
                     key="chats"
-                    aria-label="Suggested chats"
+                    aria-labelledby={recentChatsId}
                     className="flex min-h-0 min-w-0 flex-col pe-3 pb-3"
                   >
-                    <div className="grid min-h-0 overflow-y-auto overscroll-contain">
-                      {(showAllChats ? chats : chats.slice(0, 5)).map(
-                        (chat) => (
-                          <NavigationItem
-                            key={chat.id}
-                            data-ask-option=""
-                            variant="search"
-                            label={
-                              <span className="text-label">{chat.name}</span>
-                            }
-                            icon={
-                              <ChatCircleIcon
-                                size={16}
-                                className="text-subtle"
-                                aria-hidden="true"
-                              />
-                            }
-                            disabled={busy}
-                            onClick={() => showChat(chat)}
-                          />
-                        ),
-                      )}
-                    </div>
+                    <SidebarNavigation>
+                      <div className="shrink-0 pt-2">
+                        <NavigationSectionHeading>
+                          <h3
+                            id={recentChatsId}
+                            className="navigation-section-label"
+                          >
+                            Recent chats
+                          </h3>
+                        </NavigationSectionHeading>
+                      </div>
+                      <div className="grid min-h-0 overflow-y-auto overscroll-contain">
+                        {(showAllChats ? chats : chats.slice(0, 5)).map(
+                          (chat) => (
+                            <NavigationItem
+                              key={chat.id}
+                              data-ask-option=""
+                              variant="row"
+                              label={chat.name}
+                              icon={
+                                <ChatCircleIcon
+                                  size={16}
+                                  className="text-subtle"
+                                  aria-hidden="true"
+                                />
+                              }
+                              disabled={busy}
+                              onClick={() => showChat(chat)}
+                            />
+                          ),
+                        )}
+                      </div>
+                    </SidebarNavigation>
                     {chats.length > 5 && (
                       <div className="shrink-0 px-3 pt-2">
                         <Button
