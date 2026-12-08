@@ -488,7 +488,12 @@ it.skipIf(!relayUrl)(
         "committed",
         "conflict",
       ]);
+      const initialWon = creates[0].status === "committed";
       const first = await records.read(id);
+      expect(first).toEqual({
+        version: JSON.parse(initialWon ? initial : alternate).id,
+        value: initialWon ? "initial value" : "alternate value",
+      });
       assert.exists(first);
       const [left, right] = await Promise.all([
         records.prepare(id, first.version, "left value"),
