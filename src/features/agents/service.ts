@@ -96,7 +96,7 @@ import { PanelSubview } from "../panels/PanelSubview";
 import { AgentSaveButton } from "./AgentSaveButton";
 import { useOpenTranscript } from "./OpenedConversation";
 import { TranscriptPanel } from "./TranscriptPanel";
-import { isBundledOwner } from "../../plugins/provenance";
+import { isBundledOwner, isIssuedOwner } from "../../plugins/provenance";
 import {
   awaitRecommendation,
   candidatesFor,
@@ -155,7 +155,17 @@ import {
 } from "./reads";
 import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
-import { createToolOperation, type AgentToolProvider } from "./tool-operation";
+import {
+  createToolOperation,
+  type AgentToolAuthority,
+  type AgentToolProof,
+  type AgentToolProvider,
+} from "./tool-operation";
+import {
+  pluginRecordsAvailable,
+  relayPluginRecords,
+  type PluginRecords,
+} from "./plugin-records";
 import {
   assignConversationFolder as assignFolder,
   ALREADY_STARTED,
@@ -2033,6 +2043,7 @@ export type Agents = {
   addTool(tool: AddedTool): void;
   /** A provider keeps the resolver and shares only its operation descriptor. */
   createToolOperation(id: string): AgentToolProvider;
+  createPluginRecords?(): PluginRecords | undefined;
   /** The tools active plugins add now. A name is only ever one plugin's. */
   tools(): readonly AddedTool[];
   /** Adds standing instructions to every turn of the agents this copy of the
@@ -4985,6 +4996,64 @@ export class AgentsService extends Service implements Agents {
     this.ctx.effect(() => {
       this.toolNames.add(tool.name);
       return () => this.toolNames.delete(tool.name);
+    });
+  }
+  createPluginRecords(): PluginRecords | undefined {
+    const ctx = this.ctx;
+    const plugin = ctx.pluginOwner;
+    if (!plugin || !isIssuedOwner(plugin))
+      throw new Error("Plugin storage requires an installed plugin");
+    if (!pluginRecordsAvailable()) return undefined;
+    const provider = this.createToolOperation("plugin-records");
+    const bind = (
+      key: AgentKey,
+      signal: AbortSignal,
+      authority?: AgentToolAuthority,
+    ) => {
+      const agent = this.ready(key);
+      const binding = agent && this.bindingOf(agent);
+      if (!agent || !binding)
+        throw new Error("Plugin storage requires a live community");
+      const epoch = binding.connection.epoch;
+      const check = () => {
+        authority?.check();
+        if (
+          !ctx.pluginStatus.isActive(plugin.id, plugin.revision) ||
+          binding.controller.signal.aborted ||
+          this.bindingOf(agent) !== binding ||
+          binding.connection.epoch !== epoch ||
+          binding.connection.since === undefined ||
+          this.communities.snapshot().viewer !== binding.viewer ||
+          this.ready(key)?.owner !== binding.viewer ||
+          (authority
+            ? authority.viewer !== binding.viewer ||
+              authority.community !== binding.origin
+            : this.selectedOrigin() !== binding.origin)
+        ) {
+          throw new Error("The plugin storage binding is no longer active");
+        }
+      };
+      return relayPluginRecords({
+        session: binding.session,
+        community: binding.origin,
+        owner: binding.viewer,
+        agent: agent.pubkey,
+        plugin: plugin.id,
+        signal: AbortSignal.any([signal, binding.controller.signal]),
+        check,
+      });
+    };
+    return Object.freeze({
+      operation: provider.operation,
+      forTool(proof: AgentToolProof, args: Readonly<Record<string, unknown>>) {
+        const authority = provider.resolve(proof, args);
+        return Object.freeze(
+          bind(authority.client.key, authority.signal, authority),
+        );
+      },
+      readOwner(key: AgentKey, id: string, signal: AbortSignal) {
+        return bind(key, signal).read(id);
+      },
     });
   }
   createToolOperation(id: string): AgentToolProvider {
