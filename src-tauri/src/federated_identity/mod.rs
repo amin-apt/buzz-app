@@ -246,7 +246,9 @@ impl Drop for TemporarySession {
 /// that nothing can sign out.
 struct UnsavedBoundSession(Option<SessionAuthorization>);
 impl UnsavedBoundSession {
-    fn saved(&mut self) {
+    /// The session is installed, or already ended another way: nothing is left
+    /// for the guard to end.
+    fn disarm(&mut self) {
         self.0 = None;
     }
 }
@@ -267,6 +269,14 @@ fn revoke_detached(auth: SessionAuthorization) {
         }
         let _ = tokio::task::spawn_blocking(move || drop(auth)).await;
     });
+}
+/// Whether a stored session record names a device key.
+fn is_bound_record(raw: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Stored {
+        device_key: Option<String>,
+    }
+    serde_json::from_slice::<Stored>(raw).is_ok_and(|stored| stored.device_key.is_some())
 }
 /// Deletes the device key a stored session record names, for a wipe that
 /// removes the record without restoring it: nothing else names the key then.
@@ -1848,6 +1858,7 @@ impl FederatedIdentity {
             }
         };
         if !self.current(revision) {
+            self.revoke_unsaved(&session, &mut unsaved).await;
             self.unsave(session, replacing).await?;
             abandon().await;
             return Err("session-changed".into());
@@ -1855,7 +1866,6 @@ impl FederatedIdentity {
         if let Some(key) = &session.key {
             key.retain();
         }
-        unsaved.saved();
         let retired_session = self.state().session.clone();
         let installed = {
             let mut state = self.state();
@@ -1876,10 +1886,12 @@ impl FederatedIdentity {
             }
         };
         if !installed {
+            self.revoke_unsaved(&session, &mut unsaved).await;
             self.unsave(session, replacing).await?;
             abandon().await;
             return Err("session-changed".into());
         }
+        unsaved.disarm();
         let retired_session = retired_session
             .filter(|old| old.key.is_some() && old.record.device_key != session.record.device_key);
         if let Some(retired) = &retired_session {
@@ -1900,6 +1912,15 @@ impl FederatedIdentity {
             }
         }
         Ok(())
+    }
+    /// Ends a bound session that was saved but will not be installed, at the
+    /// issuer, before `unsave` deletes its key: signing the logout needs the
+    /// key, as in `finish_sign_out`. The guard then has nothing left to end.
+    async fn revoke_unsaved(&self, session: &Session, unsaved: &mut UnsavedBoundSession) {
+        if session.key.is_some() {
+            self.revoke(session).await;
+        }
+        unsaved.disarm();
     }
     /// The session `session` was saved for ended before it was installed.
     /// Refuse `session` durably first, so a failure below never lets a restart
@@ -2005,35 +2026,38 @@ impl FederatedIdentity {
             Ok(())
         } else {
             // Also retries an incomplete deletion or sign-out during restore.
-            let stored = self
+            let removed = self
                 .storage(|store| {
-                    let raw = store.read()?;
-                    if let Some(raw) = &raw {
-                        // Reads only the revision, so sign-out also clears a record
-                        // from a newer build (another version or more fields), which
-                        // restore refuses as corrupt.
-                        #[derive(Deserialize)]
-                        struct Slot {
-                            revision: String,
-                        }
-                        let slot: Slot =
-                            serde_json::from_slice(raw).map_err(|_| "storage-corrupt")?;
-                        // Replaced or removed since the read: by another copy,
-                        // whose record stays, or by a removal still pending.
-                        match store.remove(raw, &slot.revision) {
-                            Err("session-changed") => {}
-                            removed => removed?,
-                        }
+                    let Some(raw) = store.read()? else {
+                        return Ok(None);
+                    };
+                    // Reads only the revision, so sign-out also clears a record
+                    // from a newer build (another version or more fields), which
+                    // restore refuses as corrupt.
+                    #[derive(Deserialize)]
+                    struct Slot {
+                        revision: String,
                     }
-                    Ok(raw)
+                    let slot: Slot = serde_json::from_slice(&raw).map_err(|_| "storage-corrupt")?;
+                    // Replaced or removed since the read: by another copy,
+                    // whose record stays, or by a removal still pending.
+                    match store.remove(&raw, &slot.revision) {
+                        Err("session-changed") => Ok(None),
+                        Ok(()) => Ok(Some(raw)),
+                        Err(failure) => Err(failure),
+                    }
                 })
                 .await;
-            match stored {
-                Ok(Some(raw)) => {
+            match removed {
+                // This copy holds no session, so it ends only what it just
+                // removed, and only a bound record: that record's key goes with
+                // it, leaving nothing to sign the session out later. Another
+                // copy's bearer session is that copy's to end, as before.
+                Ok(Some(raw)) if is_bound_record(&raw) => {
                     self.revoke_record(raw).await;
                     Ok(())
                 }
-                Ok(None) => Ok(()),
+                Ok(_) => Ok(()),
                 Err(failure) => Err(failure),
             }
         };

@@ -864,8 +864,19 @@ async fn corrupt_storage_is_unavailable_and_public_snapshots_have_no_secret() {
         state.snapshot.status = Status::SignedIn;
     }
     let public = serde_json::to_value(host.snapshot()).unwrap();
-    assert_eq!(public.as_object().unwrap().len(), 10);
+    assert_eq!(public.as_object().unwrap().len(), 11);
     assert!(!public.to_string().contains("fixture-session-token"));
+}
+
+#[tokio::test]
+async fn sign_out_without_a_session_removes_a_bearer_record_without_ending_its_session() {
+    let store = Arc::new(Memory::default());
+    // Another copy's session, saved in the shared slot and not installed here.
+    *store.raw.lock().unwrap() = Some(record().raw.clone());
+    let host = host(store.clone());
+    assert!(host.sign_out(None).await.status == Status::SignedOut);
+    assert!(store.raw.lock().unwrap().is_none());
+    assert_eq!(revoked(&host).await, 0);
 }
 
 #[tokio::test]
@@ -2341,6 +2352,62 @@ async fn a_bound_exchange_that_fails_to_verify_is_signed_out_before_its_key_is_r
         .iter()
         .any(|(name, value)| name == "authorization" && value == "DPoP orphan-token"));
     // The key goes only after the logout request, and off the async workers.
+    for _ in 0..100 {
+        if dpop::DeviceKey::load(&handle, config::DpopMode::Software).is_err() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the unsaved key was not deleted");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_bound_login_saved_but_not_installed_is_signed_out_before_its_key_is_deleted() {
+    let expires = "2099-01-01T00:00:00Z";
+    let (base, seen) = adapter(vec![
+        serde_json::json!({"token_type":"DPoP","session_token":"saved-token","expires_at":expires}),
+        serde_json::json!({"expires_at":expires}),
+        serde_json::json!({}),
+    ])
+    .await;
+    let memory = Arc::new(Memory::default());
+    let owner = bound_host(memory.clone(), base);
+    let key = Arc::new(dpop::DeviceKey::create(config::DpopMode::Software).unwrap());
+    let handle = key.handle().to_owned();
+    let revision = owner.snapshot().revision;
+    let gate = owner.gate_install_for_test();
+    let login = {
+        let owner = owner.clone();
+        tokio::spawn(async move {
+            owner
+                .finish_bound_login(
+                    "code",
+                    "secret",
+                    &revision,
+                    &CancellationToken::new(),
+                    Some(key),
+                )
+                .await
+        })
+    };
+    gate.reached.notified().await;
+    // The sign-in ends while its session is saved and not yet installed.
+    owner.sign_out_for_test();
+    gate.resume.notify_one();
+    assert_eq!(login.await.unwrap().unwrap_err().code, "session-changed");
+    assert!(memory.raw.lock().unwrap().is_none());
+    let requests = tokio::time::timeout(std::time::Duration::from_secs(10), seen)
+        .await
+        .expect("the saved session is signed out")
+        .unwrap();
+    assert!(requests[2].target.contains("/v1/auth/logout"));
+    assert!(requests[2]
+        .headers
+        .iter()
+        .any(|(name, value)| name == "authorization" && value == "DPoP saved-token"));
+    // Exactly one logout: the revocation, not also the guard.
+    assert_eq!(requests.len(), 3);
     for _ in 0..100 {
         if dpop::DeviceKey::load(&handle, config::DpopMode::Software).is_err() {
             return;
