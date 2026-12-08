@@ -106,6 +106,15 @@ it("skips chips of kinds a newer build writes and keeps the rest", () => {
     skill,
   ]);
   expect(readMessageTokens(tag([newer]))).toEqual([]);
+  // A misspelt known kind, or a newer chip without a chip's fields, is
+  // malformed, not newer.
+  for (const broken of [
+    { ...folder, kind: "Folder" },
+    { ...folder, kind: "" },
+    { kind: "plugin" },
+    { ...newer, label: "" },
+  ])
+    expect(() => readMessageTokens(tag([folder, broken]))).toThrow();
   const saved = [folder, newer] as unknown as ComposerToken[];
   expect(messageTokenTags(saved)).toEqual(messageTokenTags([folder]));
   expect(messageTokenTags([newer] as unknown as ComposerToken[])).toEqual([]);

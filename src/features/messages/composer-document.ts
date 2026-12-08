@@ -321,6 +321,12 @@ export function readComposerDocument(
         // The resolver died with the previous editor; the typed text stands.
         if (node.attrs.pending)
           return composerSchema.text(node.attrs.source, marks);
+        // A newer build's chip stays the literal text it stood for.
+        if (foreignToken(node.attrs.semantic))
+          return composerSchema.text(
+            node.attrs.source,
+            composerSchema.marks.literal.create().addToSet(marks),
+          );
         const resource = composerResource(node.attrs.resource);
         const semantic = composerToken(node.attrs.semantic);
         return node.type.create(
@@ -748,7 +754,7 @@ function read(
         if (
           (token
             ? composerTokenText(token) !== node.attrs.source
-            : !foreignToken(node.attrs.semantic)) ||
+            : !foreignToken(node.attrs.semantic) || !node.attrs.source) ||
           ("recipient" in node.attrs && node.attrs.recipient) ||
           ("resource" in node.attrs && node.attrs.resource) ||
           ("pending" in node.attrs && node.attrs.pending)
