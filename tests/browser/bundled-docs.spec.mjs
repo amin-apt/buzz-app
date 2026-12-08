@@ -641,11 +641,21 @@ test("edits and preserves drafts using host UI, then adopts an agent revision wi
   const preview = page.getByRole("dialog", { name: "Revision preview" });
   const revision = preview.getByRole("region", { name: "Selected revision" });
   await expect(revision).toContainText("You ·");
+  await page.keyboard.press("ControlOrMeta+BracketLeft");
+  await expect(preview).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+BracketRight");
+  await expect(preview).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();
   await expect(
     article.getByRole("button", { name: "Doc actions" }),
   ).toBeFocused();
+  await page.goBack();
+  await expect(search).toBeVisible();
+  await expect(preview).toBeHidden();
+  await page.goForward();
+  await expect(article).toBeVisible();
+  await expect(preview).toBeHidden();
   await pageAction(page, article, "Markdown source");
   await expect(
     article.getByRole("textbox", { name: "Markdown", exact: true }),

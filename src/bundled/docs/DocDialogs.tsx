@@ -471,6 +471,7 @@ export function DocHistory({
   onClose,
   selection,
   trigger,
+  visit,
 }: {
   doc: Doc;
   workspace: DocsWorkspace;
@@ -483,6 +484,7 @@ export function DocHistory({
   onClose(): void;
   selection: { revision?: string };
   trigger: RefObject<HTMLElement | null>;
+  visit?: boolean;
 }) {
   const revision = selection.revision;
   const { id, channel } = doc;
@@ -518,6 +520,7 @@ export function DocHistory({
   return (
     <Dialog
       open
+      visit={visit ?? false}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

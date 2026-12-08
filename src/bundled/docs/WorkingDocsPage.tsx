@@ -331,17 +331,27 @@ export function WorkingDocsCommunity({
         current.id === next.id &&
         current.channel === next.channel
       ) {
-        // Sharing is a visit on top of the exact document route. Keep its
-        // opener intact so explicit Close can return there without a new stop.
-        if (!current.dialog && next.dialog === "share") {
+        // A dialog is a visit on top of the exact document route. Keep its
+        // opener intact so explicit close can return there without a new stop.
+        if (!current.dialog && next.dialog) {
+          const { dialog, revision } = next;
           void navigator.open(
-            workingTarget(request.target, { ...current, dialog: "share" }),
+            workingTarget(request.target, {
+              ...current,
+              dialog,
+              ...(revision ? { revision } : {}),
+            }),
             { focus: "preserve" },
           );
           return;
         }
-        if (current.dialog === "share" && !next.dialog) {
-          const { dialog: _dialog, ...document } = current;
+        if (current.dialog && !next.dialog) {
+          const {
+            dialog: _dialog,
+            revision: _revision,
+            offset: _offset,
+            ...document
+          } = current;
           navigator.dismiss(
             [request.entryId],
             workingTarget(request.target, document),

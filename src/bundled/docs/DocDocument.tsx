@@ -1112,6 +1112,7 @@ export function DocDocument({
             error={restoreError?.inHistory ? restoreError.message : ""}
             trigger={actionsTrigger}
             selection={view ?? historySelection ?? {}}
+            visit={view?.dialog === "history"}
             onClose={() => setDialog(undefined)}
             onRestore={(revision) => void save(revision)}
           />
@@ -1119,6 +1120,7 @@ export function DocDocument({
         {doc && !unavailable && dialog === "delete" && (
           <Dialog
             open
+            visit={view?.dialog === "delete"}
             onOpenChange={(open) => {
               if (!open) setDialog(undefined);
             }}
