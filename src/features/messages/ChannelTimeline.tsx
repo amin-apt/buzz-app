@@ -874,27 +874,30 @@ function Timeline({
     extensions?.messages?.snapshot ?? noContributions,
     noContributions,
   );
-  const titleRuns = useMemo(
-    () =>
-      titlePresentation === "gutter" && onOpenThread
-        ? gutterRuns(
-            chronologicalRows,
-            (row) =>
-              !row.relayedFrom?.verified &&
-              isThreadTitleLine(row, startsThreads) &&
-              !findMessageRenderer(titleRenderers, row),
-            newMessageBoundaryId,
-          )
-        : [],
-    [
-      titlePresentation,
-      onOpenThread,
-      chronologicalRows,
-      startsThreads,
-      titleRenderers,
-      newMessageBoundaryId,
-    ],
+  const relayed = useMemo(
+    () => relayedRuns(chronologicalRows, newMessageBoundaryId),
+    [chronologicalRows, newMessageBoundaryId],
   );
+  const titleRuns = useMemo(() => {
+    if (titlePresentation !== "gutter" || !onOpenThread) return [];
+    const relayedIds = new Set(relayed.flatMap((run) => run.ids));
+    return gutterRuns(
+      chronologicalRows,
+      (row) =>
+        !relayedIds.has(row.id) &&
+        isThreadTitleLine(row, startsThreads) &&
+        !findMessageRenderer(titleRenderers, row),
+      newMessageBoundaryId,
+    );
+  }, [
+    titlePresentation,
+    onOpenThread,
+    chronologicalRows,
+    startsThreads,
+    titleRenderers,
+    newMessageBoundaryId,
+    relayed,
+  ]);
   const gutterIds = useMemo(
     () => new Set(titleRuns.flatMap((run) => run.ids)),
     [titleRuns],
@@ -906,12 +909,8 @@ function Timeline({
   );
   // Relayed runs fold, focus and restore through the same disclosures as activity.
   const activity = useMemo(
-    () => [
-      ...titleRuns,
-      ...presentation.groups,
-      ...relayedRuns(chronologicalRows, newMessageBoundaryId),
-    ],
-    [titleRuns, presentation.groups, chronologicalRows, newMessageBoundaryId],
+    () => [...titleRuns, ...presentation.groups, ...relayed],
+    [titleRuns, presentation.groups, relayed],
   );
   const stableActivity = useStableRowActivity(chronologicalRows);
   const rowById = useMemo(() => {

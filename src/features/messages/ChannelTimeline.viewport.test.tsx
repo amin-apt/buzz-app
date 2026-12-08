@@ -1777,13 +1777,17 @@ it("folds a run of relayed messages into one line that opens to each message", (
 it("keeps verified relayed titles in their own disclosure next to a gutter mark", () => {
   const { owner, updates, content } = activityFixture();
   setThreadTitlePresentation("activity-folding", "alpha", "gutter");
-  const rows = updates(3).map(({ audience: _audience, ...row }, index) => ({
+  const rows = updates(4).map(({ audience: _audience, ...row }, index) => ({
     ...row,
     threadTitle: true as const,
     ...(index > 0 && { relayedFrom: { agent: "zerk", verified: true } }),
+    replyCount: index === 3 ? 1 : 0,
   }));
   try {
     render(content(rows, undefined, false, owner.session, true));
+    expect(
+      screen.getByRole("button", { name: /thread: Update 3/ }),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /thread: Update 0/ }));
     expect(screen.getByRole("region", { name: "1 update" })).toBeVisible();
     expect(
