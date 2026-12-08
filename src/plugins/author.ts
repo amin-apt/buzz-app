@@ -20,6 +20,8 @@ export type {
   HostSecretEntryButtonOptions,
   HostSecretEntryResult,
   HostSecrets,
+  WebhookGatewayError,
+  WebhookGatewayHost,
   McpHandler,
   SecretStatus,
 } from "../features/host/service";
