@@ -1980,17 +1980,8 @@ it("switches nothing when another writer changes this device's objects during th
   expect(f.roster()).toEqual([viewer]);
 });
 
-it("finishes this device's own move that stopped after its add, keeping an edit and a removal made here since", async () => {
-  const f = await relayAttentionSetup({
-    device: {
-      ...deviceHere(),
-      "interest/other": {
-        slug: "interest/other",
-        value: { type: "interest", instructions: "Other." },
-        modifiedAt: 1,
-      },
-    },
-  });
+it("refuses an edit here between a move's add and its switch, then switches to what it staged", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
   // The add lands, but the roster Find reads does not show the agent.
   const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
   const real = find.getMockImplementation() as (
@@ -2006,27 +1997,60 @@ it("finishes this device's own move that stopped after its add, keeping an edit 
     "The agent is not in its attention channel yet",
   );
   expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
-  find.mockImplementation(real);
   expect(f.roster()).toEqual([viewer, bot]);
-  // Saved here and acknowledged while the switch waits: an edit, then a
-  // removal.
-  await f.service.save(bot, {
-    attention: {
-      "interest/default": { type: "interest", instructions: "Edited." },
-      "interest/other": { type: "interest", instructions: "Other." },
-    },
-  });
-  await f.service.save(bot, { attention: { "interest/other": null } });
+  find.mockImplementation(real);
+  await expect(
+    f.service.save(bot, { attention: { "interest/default": null } }),
+  ).rejects.toThrow("Try again once the move finishes");
+  expect(f.service.find(bot)?.attention["interest/default"]).toBeDefined();
+  const before = f.ownerWrites.length;
   await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
     migrated: true,
   });
-  const moved = f.service.find(bot);
-  expect(moved?.attentionStorage).toBe("relay");
-  expect(moved?.attention["interest/default"]?.value).toMatchObject({
-    instructions: "Edited.",
-  });
-  expect(moved?.attention["interest/other"]).toBeUndefined();
-  expect(f.live()).toHaveLength(1);
+  expect(f.ownerWrites).toHaveLength(before);
+  expect(f.service.find(bot)?.attentionStorage).toBe("relay");
+  // Switched, it takes edits again, in its community.
+  await f.service.save(bot, { attention: { "interest/default": null } });
+  expect(f.live()).toHaveLength(0);
+});
+
+it("keeps refusing edits when a retry's add fails behind an earlier add whose result is unknown", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  // The first add's answer is lost; it did not apply yet.
+  f.uncertain();
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+    "Buzz couldn't confirm the agent joined its attention channel",
+  );
+  expect(f.roster()).toEqual([viewer]);
+  await expect(
+    f.service.save(bot, { attention: { "interest/default": null } }),
+  ).rejects.toThrow("Try again once the move finishes");
+  // The retry's add is fenced by the first, so it can't publish.
+  const admin = f.session.memberAdministration as {
+    run: (...args: unknown[]) => Promise<void>;
+  };
+  admin.run = async () => {
+    throw new Error("An earlier change may have taken effect");
+  };
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow();
+  await expect(
+    f.service.save(bot, { attention: { "interest/default": null } }),
+  ).rejects.toThrow("Try again once the move finishes");
+  expect(f.service.find(bot)?.attention["interest/default"]).toBeDefined();
+});
+
+it("takes edits here again after an add that failed", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  const admin = f.session.memberAdministration as {
+    run: (...args: unknown[]) => Promise<void>;
+  };
+  admin.run = async () => {
+    throw new Error("refused");
+  };
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow();
+  expect(f.roster()).toEqual([viewer]);
+  await f.service.save(bot, { attention: { "interest/default": null } });
+  expect(f.service.find(bot)?.attention["interest/default"]).toBeUndefined();
 });
 
 it("adopts another device's finished move over this device's stopped one, writing nothing", async () => {

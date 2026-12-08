@@ -924,17 +924,11 @@ it("keeps where attention is stored", async () => {
 
 it("keeps the channel a move is adding the agent to, until it switches", async () => {
   const storage = memoryStorage();
-  const joining = { channel: "channel", heads: { "interest/a": "id" } };
-  await writeRecord(storage, { ...record, attentionJoining: joining });
-  expect(readRecords(storage)[pubkey]?.attentionJoining).toEqual(joining);
+  await writeRecord(storage, { ...record, attentionJoining: "channel" });
+  expect(readRecords(storage)[pubkey]?.attentionJoining).toBe("channel");
   await writeRecord(storage, {
     ...record,
-    attentionJoining: { channel: "channel", heads: { x: 1 } } as never,
-  });
-  expect(readRecords(storage)[pubkey]).not.toHaveProperty("attentionJoining");
-  await writeRecord(storage, {
-    ...record,
-    attentionJoining: joining,
+    attentionJoining: "channel",
     attentionStorage: "relay",
   });
   expect(readRecords(storage)[pubkey]).not.toHaveProperty("attentionJoining");

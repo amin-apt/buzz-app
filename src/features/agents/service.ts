@@ -9540,8 +9540,9 @@ export class AgentsService extends Service implements Agents {
    * `checked` change, an explicit write, reads fresh even when it changes no
    * object, so its checks never pass against an old mirror; run state alone
    * saves here, even offline. While the agent's attention moves, every
-   * change waits for the move, the agent's own tool calls included: that
-   * wait is what keeps the move all or nothing. */
+   * change waits for the move, the agent's own tool calls included, and
+   * between its add and its switch one is refused: that is what keeps the
+   * move all or nothing. */
   private change(
     key: AgentKey,
     apply: (
@@ -9608,6 +9609,24 @@ export class AgentsService extends Service implements Agents {
           base = early.fresh;
         }
         let next = await apply(base);
+        // Between a move's add and its switch, the community's copy may
+        // already count: its attention takes no edits here, only run state
+        // (and the move's own steps, and Leave, which clear the mark).
+        if (
+          base?.attentionJoining &&
+          base.attentionStorage !== "relay" &&
+          next?.attentionJoining &&
+          (attentionChanges(base, next).length ||
+            JSON.stringify(canonical(base.skipped ?? {})) !==
+              JSON.stringify(canonical(next.skipped ?? {})))
+        ) {
+          this.attentionStopped.delete(key);
+          this.attentionMoves.delete(key);
+          queueMicrotask(() => this.moveAttention(this.state.running));
+          throw new Error(
+            "Its attention is moving to its community. Try again once the move finishes.",
+          );
+        }
         // Only a change to its objects goes to the relay; run state stays
         // here, so it saves even when the relay can't be reached.
         if (
@@ -10059,10 +10078,9 @@ export class AgentsService extends Service implements Agents {
   /** Moves the agent's attention from this device to its community (NIP-AP
    * "Turning relay storage on"). While the agent is not in its channel,
    * nothing reads it: the move makes it exactly this device's set, reads it
-   * back, saves what it staged, adds the agent and switches. A try that
-   * finds the channel still holding exactly what it saved finishes this
-   * device's own move, edits made here since included. Otherwise an agent
-   * already in its channel was moved by another device: it switches to the community's set
+   * back, marks that it is adding the agent, adds it and switches. From the
+   * mark to the switch its attention takes no edits here. An agent already
+   * in its channel was moved, by this device or another: it switches to the community's set
    * with nothing written. The result lists what differed. Its timers keep
    * running from this device's set until the switch. */
   migrateAttention(key: AgentKey): Promise<AttentionMigration> {
@@ -10147,19 +10165,12 @@ export class AgentsService extends Service implements Agents {
       });
     // The set it switches to, read back complete.
     let back = await readSet();
-    // This device saved, before its own add, what it staged there. While
-    // the channel still holds exactly that, nobody else wrote since, so it is
-    // still this device's staging: a move that stopped after that add
-    // finishes from here, edits made since included. Anything else written
-    // there means another device moved it.
-    const joining =
-      saved.attentionJoining?.channel === channel &&
-      JSON.stringify(canonical(saved.attentionJoining.heads)) ===
-        JSON.stringify(canonical(headIds(back)));
-    // Otherwise the agent being in its channel means a move finished on
-    // another device (Turning relay storage on, step 4): the community's set
-    // counts and nothing is written.
-    if (joining || !found.members?.includes(identity.pubkey)) {
+    // The agent being in its channel means the add, this device's or
+    // another's, was the move's commit point (Turning relay storage on,
+    // step 4): the community's set counts and nothing is written. This
+    // device's attention took no edits since its own add was sent, so
+    // nothing here is lost.
+    if (!found.members?.includes(identity.pubkey)) {
       // Moving this device's set would lose a record here it can't read.
       const unreadable = Object.keys(saved.skipped ?? {});
       if (unreadable.length)
@@ -10179,8 +10190,8 @@ export class AgentsService extends Service implements Agents {
       // next try writes it again.
       if (!compareAttention(attention, back).migrated)
         throw new Error("its community's copy changed during the move");
-      // Saved before the add, and again after each restage, so a stop after
-      // it still knows the channel holds this device's staging.
+      // Saved before the add: from now until the switch, its attention takes
+      // no edits here, so an add that lands with its answer lost costs none.
       await this.changeNow(key, async (current) => {
         if (!current) throw new Error("No such agent on this device");
         if (current.attentionStorage === "relay") return current;
@@ -10193,20 +10204,27 @@ export class AgentsService extends Service implements Agents {
           throw new Error(
             "Another Buzz on this device changed its attention; restart Buzz to move it",
           );
-        return {
-          ...current,
-          attentionJoining: { channel, heads: headIds(back) },
-        };
+        return { ...current, attentionJoining: channel };
       });
       // Only now, with the set written and read back, may the agent read it
       // (Turning relay storage on, step 4).
-      const added = found.members?.includes(identity.pubkey)
-        ? ({ status: "confirmed" } as const)
-        : await channels.addMember(channel, identity.pubkey, controller.signal);
-      if (added.status === "failed")
+      const added = await channels.addMember(
+        channel,
+        identity.pubkey,
+        controller.signal,
+      );
+      // Not added: edits here count again.
+      if (added.status === "failed") {
+        await this.changeNow(key, async (current) => {
+          if (!current) return null;
+          if (current.attentionJoining !== channel) return current;
+          const { attentionJoining: _, ...rest } = current;
+          return rest;
+        });
         throw new Error(
           `The agent could not join its attention channel: ${added.error ?? "its result is unknown"}`,
         );
+      }
       // An add whose result is unknown may still have landed: Find decides.
       // Its runtime finds the channel the same way, and runs nothing while
       // the agent is not in it.
