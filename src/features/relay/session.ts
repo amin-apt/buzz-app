@@ -2572,19 +2572,7 @@ export function createRelaySession(
             channelWrites.refresh(id, { member, system: input.system }, false),
           canvasHead: async (id) => (await channelKit.canvas.read(id))?.id,
           async preflight(input) {
-            if (
-              !canonicalDetailsName(input.name) ||
-              [...canonicalDetailsName(input.name)].length > 120 ||
-              (input.description && [...input.description].length > 1000) ||
-              !["open", "private"].includes(input.visibility) ||
-              (input.ttlSeconds !== undefined &&
-                (!Number.isInteger(input.ttlSeconds) ||
-                  input.ttlSeconds <= 0 ||
-                  input.ttlSeconds > 2_147_483_647))
-            )
-              throw new Error(
-                "Check the channel name, description, privacy and duration before creating it",
-              );
+            checkDetails(input);
             if (!channelWrites.available)
               throw new Error("Channel creation is unavailable");
             const setup = input.setup;
@@ -2684,6 +2672,21 @@ export function createRelaySession(
           },
         })
       : undefined;
+  const checkDetails = (input: ChannelCreationInput) => {
+    if (
+      !canonicalDetailsName(input.name) ||
+      [...canonicalDetailsName(input.name)].length > 120 ||
+      (input.description && [...input.description].length > 1000) ||
+      !["open", "private"].includes(input.visibility) ||
+      (input.ttlSeconds !== undefined &&
+        (!Number.isInteger(input.ttlSeconds) ||
+          input.ttlSeconds <= 0 ||
+          input.ttlSeconds > 2_147_483_647))
+    )
+      throw new Error(
+        "Check the channel name, description, privacy and duration before creating it",
+      );
+  };
   // This session's last unconfirmed ordinary Create. Only an identical request
   // reuses it, so a retry cannot make a second channel; nothing restores it.
   let unconfirmed:
@@ -2704,21 +2707,42 @@ export function createRelaySession(
   let templateNames: {
     from?: ReturnType<typeof channelTemplates.snapshot>;
     value: readonly Readonly<{ id: string; name: string }>[];
-  } = { value: freezeArray([]) };
+  } = {
+    // biome-ignore lint/plugin: callers share this list, so it stays frozen in production
+    value: Object.freeze([]),
+  };
   const createNamed = (input: ChannelCreationInput & ChannelCreationNames) => {
     const { section, template, ...rest } = input;
     if (rest.setup)
       throw new Error("Pass setup, or section and template, not both.");
     if (!channelSetup)
       throw new Error("Template setup is unavailable on this host");
+    // Checked first, so a request the key can't tell apart from a valid one
+    // (null, NaN) rejects on its own instead of sharing its create.
+    checkDetails(rest);
+    const named = (value: unknown) =>
+      value === undefined || (typeof value === "string" && !!value.trim());
+    const { labels, system, migration } = rest;
+    if (
+      !named(section) ||
+      !named(template) ||
+      (labels !== undefined &&
+        (!Array.isArray(labels) ||
+          labels.some((label) => typeof label !== "string"))) ||
+      (system !== undefined && system !== true) ||
+      (migration !== undefined && typeof migration !== "string") ||
+      (rest.description !== undefined && typeof rest.description !== "string")
+    )
+      throw new Error("Check the channel's section, template and labels");
+    const copied = { ...rest, ...(labels ? { labels: [...labels] } : {}) };
     const key = JSON.stringify([
       canonicalDetailsName(input.name),
       input.visibility,
       input.description,
       input.ttlSeconds,
-      input.labels,
-      input.system,
-      input.migration,
+      copied.labels,
+      system,
+      migration,
       section,
       template,
     ]);
@@ -2726,7 +2750,7 @@ export function createRelaySession(
     if (!pending) {
       pending = (async () =>
         channelCreation.create({
-          ...rest,
+          ...copied,
           setup: await namedSetup(session, options.agentChoices, {
             section,
             template,
@@ -2746,7 +2770,8 @@ export function createRelaySession(
       if (templateNames.from !== saved)
         templateNames = {
           from: saved,
-          value: freezeArray(
+          // biome-ignore lint/plugin: callers share this list, so it stays frozen in production
+          value: Object.freeze(
             saved.map(({ id, name }) => Object.freeze({ id, name })),
           ),
         };

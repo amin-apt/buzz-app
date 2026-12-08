@@ -133,13 +133,20 @@ it("files a section alone with its default template, reading the sidebar once", 
   expect(session.sidebarPreferences.refresh).toHaveBeenCalledOnce();
 });
 
-it.each([{ writable: false }, { cached: true }])(
+it.each([
+  { writable: false },
+  { cached: true },
+  { writable: false, template: "Daily" },
+  { cached: true, template: "Daily" },
+])(
   "holds a section read that isn't live, with no code: %o",
-  async (store) => {
+  async ({ template, ...store }) => {
+    channelTemplates.save({ name: "Daily", teams: [], agents: [], canvas: "" });
     const { session, local } = fixture(undefined, true, store);
-    const failed = await namedSetup(session, local, { section: "s1" }).catch(
-      (e: unknown) => e,
-    );
+    const failed = await namedSetup(session, local, {
+      section: "s1",
+      ...(template ? { template } : {}),
+    }).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(Error);
     expect((failed as { code?: string }).code).toBeUndefined();
   },
@@ -167,10 +174,18 @@ it("holds the channel with no code when teams haven't loaded, instead of droppin
     canvas: "",
   });
   const { session, local, teams } = fixture();
+  const list = teams.list;
   teams.list = undefined;
-  const failed = await namedSetup(session, local, { template: "Team" }).catch(
-    (e: unknown) => e,
-  );
-  expect(failed).toBeInstanceOf(Error);
-  expect((failed as { code?: string }).code).toBeUndefined();
+  for (const agents of [local, undefined]) {
+    const failed = await namedSetup(session, agents, {
+      template: "Team",
+    }).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as { code?: string }).code).toBeUndefined();
+  }
+  // Teams that arrive later are read by the next attempt.
+  teams.list = list;
+  expect(await namedSetup(session, local, { template: "Team" })).toMatchObject({
+    agents: [member],
+  });
 });

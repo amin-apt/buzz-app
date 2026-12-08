@@ -231,6 +231,7 @@ it("lists templates as one stable snapshot until they change, and says when", ()
     expect(changed).toHaveBeenCalled();
     const listed = creation.templates();
     expect(listed).toEqual([{ id, name: "Daily" }]);
+    expect(Object.isFrozen(listed)).toBe(true);
     expect(Object.isFrozen(listed[0])).toBe(true);
     expect(creation.templates()).toBe(listed);
   } finally {
@@ -262,3 +263,100 @@ it("keeps concurrent named requests apart when only their labels differ", async 
     await Promise.allSettled([labeled, plain]);
   }
 });
+
+it.each([
+  { other: { template: "Weekly" }, error: undefined },
+  { other: { section: "Review", template: "Daily" }, error: "Sidebar" },
+])(
+  "keeps concurrent named requests apart when only their choice differs: %o",
+  async ({ other, error }) => {
+    channelTemplates.save({ name: "Daily", teams: [], agents: [], canvas: "" });
+    channelTemplates.save({
+      name: "Weekly",
+      teams: [],
+      agents: [],
+      canvas: "",
+    });
+    const f = fixture("kit");
+    const create = (names: { section?: string; template: string }) =>
+      f.owner.session.channelCreation.create({
+        name: "Release",
+        visibility: "private",
+        ...names,
+      });
+    const daily = create({ template: "Daily" });
+    const changed = create(other);
+    try {
+      f.release();
+      await expect(daily).resolves.toEqual(expect.any(String));
+      if (error) await expect(changed).rejects.toThrow(error);
+      else {
+        expect(await changed).not.toBe(await daily);
+        expect(f.sign).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      f.release();
+      f.owner.dispose();
+      await Promise.allSettled([daily, changed]);
+    }
+  },
+);
+
+it("tries afresh after a named create rejects", async () => {
+  const f = fixture("kit");
+  const create = () =>
+    f.owner.session.channelCreation.create({
+      name: "Release",
+      visibility: "private",
+      template: "Daily",
+    });
+  try {
+    await expect(create()).rejects.toMatchObject({
+      code: "template_not_found",
+    });
+    channelTemplates.save({ name: "Daily", teams: [], agents: [], canvas: "" });
+    f.release();
+    await expect(create()).resolves.toEqual(expect.any(String));
+  } finally {
+    f.release();
+    f.owner.dispose();
+  }
+});
+
+it.each([
+  { ttlSeconds: Number.NaN },
+  { ttlSeconds: Number.POSITIVE_INFINITY },
+  { ttlSeconds: null },
+  { description: null },
+  { section: null },
+  { section: "" },
+  { template: " " },
+  { labels: null },
+  { system: null },
+])(
+  "rejects an invalid named request alone, not with a valid one it would share a key with: %o",
+  async (invalid) => {
+    channelTemplates.save({ name: "Daily", teams: [], agents: [], canvas: "" });
+    const f = fixture("kit");
+    const base = { name: "Release", visibility: "private" as const };
+    const valid = f.owner.session.channelCreation.create({
+      ...base,
+      template: "Daily",
+    });
+    const bad = f.owner.session.channelCreation.create({
+      ...base,
+      template: "Daily",
+      ...invalid,
+    } as unknown as ChannelCreationInput);
+    try {
+      await expect(bad).rejects.toThrow();
+      f.release();
+      await expect(valid).resolves.toEqual(expect.any(String));
+      expect(f.sign).toHaveBeenCalledOnce();
+    } finally {
+      f.release();
+      f.owner.dispose();
+      await Promise.allSettled([valid, bad]);
+    }
+  },
+);

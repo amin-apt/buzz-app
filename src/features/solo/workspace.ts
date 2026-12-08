@@ -9,7 +9,6 @@ import {
 import { splitPartition } from "../relay/partition";
 import { readView, writeView } from "../../shared/view-state";
 import type { RelaySession } from "../relay/session";
-import { ChannelCreationError } from "../channel-templates/errors";
 
 export type Workspace = {
   folders: string[];
@@ -366,13 +365,13 @@ export async function loadWorkspaceDefaults(
   const store = session.sidebarPreferences;
   if (!refreshed) await store.refresh();
   const preferences = store.snapshot();
-  if (!store.writable || preferences.status !== "ready" || preferences.cached)
+  if (
+    !store.writable ||
+    preferences.status !== "ready" ||
+    preferences.cached ||
+    !preferences.data?.sections.some((project) => project.id === projectId)
+  )
     throw new Error(
-      "This workspace is unavailable. Refresh workspaces before starting a chat.",
-    );
-  if (!preferences.data?.sections.some((project) => project.id === projectId))
-    throw new ChannelCreationError(
-      "section_not_found",
       "This workspace is unavailable. Refresh workspaces before starting a chat.",
     );
   await session.channelKit.refresh();
