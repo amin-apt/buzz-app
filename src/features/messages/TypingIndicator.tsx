@@ -39,7 +39,11 @@ import {
   type LocalWork,
 } from "../agents/local-activity";
 import { AgentResponsePreview } from "./AgentResponsePreview";
-import { RemoteAgentHint, RemoteWorkIcon } from "./RemoteAgentHint";
+import {
+  AgentOwnerHint,
+  RemoteAgentHint,
+  RemoteWorkIcon,
+} from "./RemoteAgentHint";
 import { remoteWorkDetail } from "../agents/execution-location";
 import { ActivityStepPreview, activityStepLabel } from "./ActivityStepPreview";
 import { AgentActivityRow } from "../agents/AgentActivityRow";
@@ -677,11 +681,19 @@ export const TypingIndicator = memo(function TypingIndicator({
               stackPrevious={previousAuthor === firstAgent}
               name={name(firstAgent)}
               bylineHint={
-                <RemoteAgentHint
-                  session={session}
-                  viewer={session.viewer}
-                  pubkey={firstAgent}
-                />
+                <>
+                  <RemoteAgentHint
+                    session={session}
+                    viewer={session.viewer}
+                    pubkey={firstAgent}
+                  />
+                  <AgentOwnerHint
+                    session={session}
+                    viewer={session.viewer}
+                    pubkey={firstAgent}
+                    resolveName={resolveName}
+                  />
+                </>
               }
               participants={agents.map((id) => ({
                 id,
