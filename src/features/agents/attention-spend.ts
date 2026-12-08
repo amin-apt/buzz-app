@@ -19,7 +19,8 @@
 // `cost_turns` says how many turns the cost covers.
 import { loadPrices } from "../../bundled/usage/pricing";
 import {
-  dayStart,
+  DEFAULT_DAYS,
+  lastDays,
   since as usageSince,
   stats,
 } from "../../bundled/usage/stats";
@@ -172,7 +173,8 @@ export async function attentionSpend(
   signal: AbortSignal,
   now = Date.now(),
 ): Promise<AttentionSpend> {
-  const start = dayStart(now, SPEND_DAYS - 1);
+  const period = lastDays(now, SPEND_DAYS);
+  const { start } = period;
   const wakes = attentionWakes(storage, key, () => now);
   const began = await wakes.began();
   const watches: Record<string, WatchSpend> = Object.fromEntries(
@@ -194,7 +196,7 @@ export async function attentionSpend(
     // between concurrent callers keeps only what the first one asked for.
     [sessions] = await Promise.all([
       type.usage(agent, {
-        since: usageSince(now),
+        since: usageSince(lastDays(now, DEFAULT_DAYS)),
         signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
       }),
       loadPrices().catch(() => {}),
@@ -205,7 +207,7 @@ export async function attentionSpend(
       `Cost could not be read: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const week = stats([{ agent, harness: type.key, sessions }], now, SPEND_DAYS);
+  const week = stats([{ agent, harness: type.key, sessions }], period);
   for (const routine of week.routines) {
     const slug = routine.wake && slugOf(routine.wake);
     if (!slug) continue;
