@@ -44,6 +44,7 @@ import type {
 } from "./local-activity";
 import type { MentionRefusal } from "./owner-attestation";
 import type { MentionPlacement } from "./mention-placement";
+import { actualTurnNotes } from "./mention-context";
 import { threadReference } from "../relay/thread-reference";
 import { verifiedSubthreadReplyAnchors } from "../relay/subthread";
 import { agentAudience } from "../relay/audience";
@@ -175,18 +176,25 @@ const remember = (ids: Set<string>, id: string) => {
 /** `handle` for one turn whose own `notes` come first, whatever
  * conversation its harness asks for, and come back to it, not to that
  * conversation, when the harness puts them back. */
-function withNotes(handle: AgentHandle, notes: readonly string[]) {
+function withNotes(
+  handle: AgentHandle,
+  notes: readonly string[],
+  takeContext?: (channel: string, replyRoot?: string) => string | undefined,
+) {
   // A plugin's note cannot pose as the turn's event or steer section.
   let pending = notes.map(unframed);
   let taken: string[] = [];
+  const take = (channelId: string, root?: string, replyRoot?: string) => {
+    const context = takeContext?.(channelId, replyRoot);
+    const own = context ? [...pending, unframed(context)] : pending;
+    pending = [];
+    taken = [...taken, ...own];
+    return [...own, ...(handle.notes?.(channelId, root) ?? [])];
+  };
   return Object.freeze({
     ...handle,
-    notes: (channelId: string, root?: string) => {
-      const own = pending;
-      pending = [];
-      taken = [...taken, ...own];
-      return [...own, ...(handle.notes?.(channelId, root) ?? [])];
-    },
+    notes: (channelId: string, root?: string) => take(channelId, root),
+    [actualTurnNotes]: take,
     restoreNotes: (
       channelId: string,
       back: readonly string[],
@@ -305,8 +313,8 @@ type Job = {
   work?: ReturnType<LocalAgentActivity["begin"]>;
   trigger: Trigger;
   channelId?: string;
-  /** A retry of a request the runner already accepted. */
-  retry?: true;
+  /** Shared across in-memory retries. A resumed request has no startup context. */
+  startupContext?: { taken?: true } | null | undefined;
   /** This request already has native placement. */
   nativePlacement?: true;
   /** Private text a plugin added to a mention it delivered
@@ -3338,8 +3346,11 @@ export class AgentRunners {
     const watched =
       job.trigger.type === "watch" ? job.trigger.event.id : undefined;
     if (watched && runner.delivered.has(watched)) return true;
-    if (job.trigger.type === "mention")
+    if (job.trigger.type === "mention") {
       runner.mentioned.set(job.trigger.event.id, job.trigger.event.created_at);
+      if (job.startupContext === undefined)
+        job.startupContext = job.trigger.resumed ? null : {};
+    }
     const now = Date.now();
     const lane = laneOf(job.trigger);
     const rate = runner.rates[lane];
@@ -3468,7 +3479,7 @@ export class AgentRunners {
                 trigger.type === "mention"
                   ? { type: "mention", event: trigger.event }
                   : trigger,
-              retry: true,
+              startupContext: job.startupContext,
               ...(job.channelId ? { channelId: job.channelId } : {}),
               ...(job.nativePlacement ? { nativePlacement: true } : {}),
               ...(job.note ? { note: job.note } : {}),
@@ -3915,20 +3926,38 @@ export class AgentRunners {
             }
           : undefined,
       );
-      // Startup context belongs to this delivery and is not kept for resume.
-      const context =
-        trigger.type === "mention" &&
-        mentionChannel &&
-        !job.retry &&
-        !job.placed &&
-        !(placement && "root" in placement)
-          ? this.host.mentionContext?.(agent, mentionChannel, trigger.event)
+      // Most harnesses follow placement. A harness that decides its own reply
+      // root can supply that root without changing the session's notes address.
+      const startupContext = job.startupContext;
+      const placedInThread = placement && "root" in placement;
+      let checkedContext = false;
+      const takeContext =
+        trigger.type === "mention" && mentionChannel && startupContext
+          ? (channel: string, replyRoot?: string) => {
+              if (
+                checkedContext ||
+                startupContext.taken ||
+                channel !== mentionChannel ||
+                (replyRoot === undefined
+                  ? placedInThread
+                  : replyRoot !== trigger.event.id)
+              )
+                return;
+              checkedContext = true;
+              const context = this.host.mentionContext?.(
+                agent,
+                mentionChannel,
+                trigger.event,
+              );
+              if (context) startupContext.taken = true;
+              return context;
+            }
           : undefined;
       signal.throwIfAborted();
-      const turnNotes = context ? [...notes, context] : notes;
-      const turnHandle = turnNotes.length
-        ? withNotes(handle, turnNotes)
-        : handle;
+      const turnHandle =
+        notes.length || takeContext
+          ? withNotes(handle, notes, takeContext)
+          : handle;
       // The gateway's context names the conversation the turn moved to.
       const routed =
         placement && routing.gateway
