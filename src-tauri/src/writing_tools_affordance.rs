@@ -9,57 +9,23 @@
 //! context menu unchanged.
 //!
 //! On macOS releases whose `WKWebView` does not implement
-//! `-allowsWritingToolsAffordance`, `install` is a no-op.
+//! `-allowsWritingToolsAffordance`, the hook is a no-op.
 
-use std::{cell::RefCell, sync::OnceLock};
+use std::{ffi::c_void, sync::OnceLock};
 
 use objc2::{
     msg_send,
-    rc::Weak,
-    runtime::{AnyClass, Bool, Imp, Sel},
+    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
     sel, Message,
 };
-use objc2_foundation::MainThreadMarker;
+use objc2_foundation::{MainThreadMarker, NSNumber};
 use objc2_web_kit::WKWebView;
 
 type AllowsAffordance<T> = unsafe extern "C-unwind" fn(&T, Sel) -> Bool;
 
-struct Suppressed<T: Message>(RefCell<Vec<Weak<T>>>);
-
-impl<T: Message> Suppressed<T> {
-    const fn new() -> Self {
-        Self(RefCell::new(Vec::new()))
-    }
-
-    fn register(&self, object: &T) {
-        let mut list = self.0.borrow_mut();
-        let mut present = false;
-        list.retain(|entry| {
-            let Some(existing) = entry.load() else {
-                return false;
-            };
-            if std::ptr::eq(&*existing, object) {
-                present = true;
-            }
-            true
-        });
-        if !present {
-            list.push(Weak::from(object));
-        }
-    }
-
-    fn contains(&self, object: &T) -> bool {
-        self.0.borrow().iter().any(|entry| {
-            entry
-                .load()
-                .is_some_and(|existing| std::ptr::eq(&*existing, object))
-        })
-    }
-}
-
-thread_local! {
-    static SUPPRESSED: Suppressed<WKWebView> = const { Suppressed::new() };
-}
+/// Unique address used as the Objective-C associated-object key marking
+/// suppressed webviews.
+static SUPPRESSED_KEY: u8 = 0;
 
 /// The `-allowsWritingToolsAffordance` Wry's webview class inherits from
 /// `WKWebView`, delegated to for non-Buzz webviews (such as Buzz Browser
@@ -69,6 +35,17 @@ static INHERITED_ALLOWS_AFFORDANCE: OnceLock<Imp> = OnceLock::new();
 /// Whether Buzz's override was added to Wry's webview class.
 static HOOKED: OnceLock<bool> = OnceLock::new();
 
+/// Registers the hook once for every Tauri-owned Buzz webview (`main`,
+/// `huddle`, `compute-widget`, etc.), leaving raw Wry guests (Buzz Browser)
+/// untouched.
+pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("writing-tools-affordance")
+        .on_webview_ready(|webview| {
+            let _ = webview.with_webview(|platform| install(&platform));
+        })
+        .build()
+}
+
 /// Suppresses the floating Writing Tools / Ask Siri selection affordance on
 /// `webview`. Safe to call multiple times or for multiple Buzz webviews.
 pub(crate) fn install(webview: &tauri::webview::PlatformWebview) {
@@ -77,13 +54,6 @@ pub(crate) fn install(webview: &tauri::webview::PlatformWebview) {
     }
     // SAFETY: Wry's macOS webview is a WKWebView.
     let webview = unsafe { &*webview.inner().cast::<WKWebView>() };
-    install_on(webview);
-}
-
-fn install_on(webview: &WKWebView) -> bool {
-    if MainThreadMarker::new().is_none() {
-        return false;
-    }
     let hooked = *HOOKED.get_or_init(|| {
         add_override(
             class_of(webview),
@@ -92,11 +62,36 @@ fn install_on(webview: &WKWebView) -> bool {
             &INHERITED_ALLOWS_AFFORDANCE,
         )
     });
-    if !hooked {
-        return false;
+    if hooked {
+        mark_suppressed(webview);
     }
-    SUPPRESSED.with(|suppressed| suppressed.register(webview));
-    true
+}
+
+fn mark_suppressed<T: Message>(object: &T) {
+    let value = NSNumber::numberWithBool(true);
+    // SAFETY: `object` and `value` are valid Objective-C objects, and
+    // `SUPPRESSED_KEY` provides a unique static key address. `libobjc` retains
+    // `value` atomically and releases it automatically when `object` deallocates.
+    unsafe {
+        objc2::ffi::objc_setAssociatedObject(
+            (object as *const T).cast::<AnyObject>().cast_mut(),
+            (&raw const SUPPRESSED_KEY).cast::<c_void>(),
+            (&*value as *const NSNumber).cast::<AnyObject>().cast_mut(),
+            objc2::ffi::OBJC_ASSOCIATION_RETAIN,
+        );
+    }
+}
+
+fn is_suppressed<T: Message>(object: &T) -> bool {
+    // SAFETY: `object` is a valid Objective-C object and `SUPPRESSED_KEY` is a
+    // valid static key address.
+    !unsafe {
+        objc2::ffi::objc_getAssociatedObject(
+            (object as *const T).cast::<AnyObject>(),
+            (&raw const SUPPRESSED_KEY).cast::<c_void>(),
+        )
+    }
+    .is_null()
 }
 
 fn add_override<T: Message>(
@@ -105,10 +100,22 @@ fn add_override<T: Message>(
     hook: AllowsAffordance<T>,
     inherited_slot: &OnceLock<Imp>,
 ) -> bool {
-    let Some(inherited) = class.instance_method(selector) else {
+    let Some(inherited) = class
+        .superclass()
+        .and_then(|superclass| superclass.instance_method(selector))
+    else {
         return false;
     };
-    if inherited.arguments_count() != 2 {
+    // Leave classes that already define their own override untouched.
+    if !class
+        .instance_method(selector)
+        .is_some_and(|method| std::ptr::eq(method, inherited))
+    {
+        return false;
+    }
+    // Verify both the `BOOL` return type and that the selector takes no extra
+    // arguments beyond `(self, _cmd)`.
+    if class.verify_sel::<(), Bool>(selector).is_err() {
         return false;
     }
     // SAFETY: `inherited` is a valid Objective-C method pointer.
@@ -116,8 +123,10 @@ fn add_override<T: Message>(
     if types.is_null() {
         return false;
     }
-    let _ = inherited_slot.set(inherited.implementation());
-    // SAFETY: `hook` matches `- (BOOL)<selector>` (2 args: self, _cmd).
+    if inherited_slot.set(inherited.implementation()).is_err() {
+        return false;
+    }
+    // SAFETY: `verify_sel::<(), Bool>` confirmed `hook` matches `- (BOOL)<selector>`.
     let class = (class as *const AnyClass).cast_mut();
     unsafe {
         objc2::ffi::class_addMethod(
@@ -135,17 +144,13 @@ fn class_of<T: Message>(object: &T) -> &'static AnyClass {
     unsafe { msg_send![object, class] }
 }
 
-fn dispatch_allows<T: Message>(
-    object: &T,
-    selector: Sel,
-    suppressed: &Suppressed<T>,
-    inherited_slot: &OnceLock<Imp>,
-) -> Bool {
-    if suppressed.contains(object) {
+fn dispatch_allows<T: Message>(object: &T, selector: Sel, inherited_slot: &OnceLock<Imp>) -> Bool {
+    if is_suppressed(object) {
         return Bool::NO;
     }
     if let Some(inherited) = inherited_slot.get() {
-        // SAFETY: the inherited method has the same signature.
+        // SAFETY: `add_override` verified the inherited method has signature
+        // `- (BOOL)<selector>`.
         let inherited = unsafe { std::mem::transmute::<Imp, AllowsAffordance<T>>(*inherited) };
         return unsafe { inherited(object, selector) };
     }
@@ -156,9 +161,7 @@ unsafe extern "C-unwind" fn allows_writing_tools_affordance(
     webview: &WKWebView,
     selector: Sel,
 ) -> Bool {
-    SUPPRESSED.with(|suppressed| {
-        dispatch_allows(webview, selector, suppressed, &INHERITED_ALLOWS_AFFORDANCE)
-    })
+    dispatch_allows(webview, selector, &INHERITED_ALLOWS_AFFORDANCE)
 }
 
 #[cfg(test)]
@@ -203,60 +206,64 @@ mod tests {
         unsafe impl NSObjectProtocol for NoAffordance {}
     );
 
-    thread_local! {
-        static TEST_SUPPRESSED: Suppressed<AffordanceSub> = const { Suppressed::new() };
-    }
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "BuzzTestWrongReturnBase"]
+        struct WrongReturnBase;
+
+        unsafe impl NSObjectProtocol for WrongReturnBase {}
+
+        impl WrongReturnBase {
+            #[unsafe(method(allowsWritingToolsAffordance))]
+            fn allows_writing_tools_affordance(&self) -> isize {
+                42
+            }
+        }
+    );
+
+    define_class!(
+        #[unsafe(super(WrongReturnBase))]
+        #[name = "BuzzTestWrongReturnSub"]
+        struct WrongReturnSub;
+
+        unsafe impl NSObjectProtocol for WrongReturnSub {}
+    );
+
     static TEST_INHERITED: OnceLock<Imp> = OnceLock::new();
 
     unsafe extern "C-unwind" fn test_allows_override(
         object: &AffordanceSub,
         selector: Sel,
     ) -> Bool {
-        TEST_SUPPRESSED
-            .with(|suppressed| dispatch_allows(object, selector, suppressed, &TEST_INHERITED))
+        dispatch_allows(object, selector, &TEST_INHERITED)
     }
 
     #[test]
-    fn suppresses_registered_instances_and_delegates_others_to_super() {
-        let registered: Retained<AffordanceSub> =
-            unsafe { msg_send![AffordanceSub::alloc(), init] };
+    fn suppresses_marked_instances_and_delegates_others_to_super() {
+        let marked: Retained<AffordanceSub> = unsafe { msg_send![AffordanceSub::alloc(), init] };
         let guest: Retained<AffordanceSub> = unsafe { msg_send![AffordanceSub::alloc(), init] };
 
-        let before: Bool = unsafe { msg_send![&*registered, allowsWritingToolsAffordance] };
+        let before: Bool = unsafe { msg_send![&*marked, allowsWritingToolsAffordance] };
         assert_eq!(before, Bool::YES);
 
         assert!(add_override(
-            class_of(&*registered),
+            class_of(&*marked),
             sel!(allowsWritingToolsAffordance),
             test_allows_override,
             &TEST_INHERITED,
         ));
 
-        TEST_SUPPRESSED.with(|suppressed| {
-            // Re-registering the same instance is idempotent.
-            suppressed.register(&registered);
-            suppressed.register(&registered);
-            assert_eq!(suppressed.0.borrow().len(), 1);
-        });
+        mark_suppressed(&*marked);
+        mark_suppressed(&*marked);
 
-        let registered_allows: Bool =
-            unsafe { msg_send![&*registered, allowsWritingToolsAffordance] };
+        let marked_allows: Bool = unsafe { msg_send![&*marked, allowsWritingToolsAffordance] };
         let guest_allows: Bool = unsafe { msg_send![&*guest, allowsWritingToolsAffordance] };
-        assert_eq!(registered_allows, Bool::NO);
+        assert_eq!(marked_allows, Bool::NO);
         assert_eq!(guest_allows, Bool::YES);
-
-        // Dropping a registered instance lets the next registration prune its weak ref.
-        drop(registered);
-        let replacement: Retained<AffordanceSub> =
-            unsafe { msg_send![AffordanceSub::alloc(), init] };
-        TEST_SUPPRESSED.with(|suppressed| {
-            suppressed.register(&replacement);
-            assert_eq!(suppressed.0.borrow().len(), 1);
-        });
     }
 
     #[test]
-    fn skips_classes_without_the_selector_or_with_their_own_implementation() {
+    fn skips_classes_without_selector_with_own_override_or_wrong_return_type() {
         let missing: Retained<NoAffordance> = unsafe { msg_send![NoAffordance::alloc(), init] };
         let missing_slot = OnceLock::new();
         assert!(!add_override::<NoAffordance>(
@@ -272,7 +279,8 @@ mod tests {
         ));
         assert!(missing_slot.get().is_none());
 
-        // A class that defines its own implementation keeps it (`class_addMethod` returns false).
+        // A class that defines its own implementation keeps it without
+        // populating the inherited slot.
         let base: Retained<AffordanceBase> = unsafe { msg_send![AffordanceBase::alloc(), init] };
         let base_slot = OnceLock::new();
         assert!(!add_override::<AffordanceBase>(
@@ -286,7 +294,27 @@ mod tests {
             },
             &base_slot,
         ));
+        assert!(base_slot.get().is_none());
         let still_yes: Bool = unsafe { msg_send![&*base, allowsWritingToolsAffordance] };
         assert_eq!(still_yes, Bool::YES);
+
+        // A 2-arg selector with a non-BOOL return type is rejected before any
+        // `Imp` transmute or `class_addMethod`.
+        let wrong: Retained<WrongReturnSub> = unsafe { msg_send![WrongReturnSub::alloc(), init] };
+        let wrong_slot = OnceLock::new();
+        assert!(!add_override::<WrongReturnSub>(
+            class_of(&*wrong),
+            sel!(allowsWritingToolsAffordance),
+            {
+                unsafe extern "C-unwind" fn unused(_: &WrongReturnSub, _: Sel) -> Bool {
+                    Bool::NO
+                }
+                unused
+            },
+            &wrong_slot,
+        ));
+        assert!(wrong_slot.get().is_none());
+        let still_42: isize = unsafe { msg_send![&*wrong, allowsWritingToolsAffordance] };
+        assert_eq!(still_42, 42);
     }
 }

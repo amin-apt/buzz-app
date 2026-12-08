@@ -1098,7 +1098,10 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(app_navigation::init())
+        .plugin(app_navigation::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(writing_tools_affordance::init());
+    let builder = builder
         .manage(federated_identity.clone())
         .manage(federated_identity::access::Registrations::default())
         .manage(federated_identity::socket::Sockets::default())
@@ -1237,8 +1240,7 @@ pub fn run() {
                     .clone()
                     .filter(|_| tauri::is_dev());
                 if let Err(error) = main.with_webview(move |webview| {
-                    media_context_menu::install(&webview, handle, directory, stream, dev);
-                    writing_tools_affordance::install(&webview);
+                    media_context_menu::install(&webview, handle, directory, stream, dev)
                 }) {
                     eprintln!("Could not prepare the media menu: {error}");
                 }
@@ -1442,12 +1444,6 @@ pub fn run() {
                 if let Some(credentials) = webview.try_state::<credential_service::CredentialService>() {
                     credentials.page_load();
                 }
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
-                let _ = webview.with_webview(|platform| {
-                    writing_tools_affordance::install(&platform);
-                });
             }
             browser::page_load(webview, payload);
         })
