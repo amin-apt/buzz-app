@@ -3148,9 +3148,9 @@ export class AgentsService extends Service implements Agents {
     AgentKey,
     Promise<AttentionMigration>
   >();
-  /** By agent: why its last move to the community stopped, shown until a
-   * change to its attention here tries again. */
-  private readonly attentionStopped = new Map<AgentKey, string>();
+  /** Agents whose last move to the community stopped, until a change to
+   * their attention here tries again. */
+  private readonly attentionStopped = new Set<AgentKey>();
   /** By agent: the set its move wrote and read back, which its relay
    * attention runs until its own first sync. */
   private readonly attentionVerified = new Map<AgentKey, AttentionSet>();
@@ -9811,12 +9811,9 @@ export class AgentsService extends Service implements Agents {
   }
   /** Why its attention on the relay is not current here, if it is not
    * (Reading attention, step 5): it is not read yet, can't be read, or may be
-   * stale. For attention here: why its move to the community stopped. */
+   * stale. A move that stopped shows nothing here; it logs its reason. */
   private attentionProblem(key: AgentKey, record: AgentRecord) {
-    // A stopped move matters only while Attention is shown; with it off,
-    // nothing moves.
-    if (record.attentionStorage !== "relay")
-      return this.attentionShown() ? this.attentionStopped.get(key) : undefined;
+    if (record.attentionStorage !== "relay") return undefined;
     const relay = this.relayAttention.get(key)?.relay;
     if (!relay)
       return "This agent's attention is on its community; connect to read it";
@@ -9963,25 +9960,21 @@ export class AgentsService extends Service implements Agents {
           binding,
           epoch: binding.connection.epoch,
         });
-        this.attentionStopped.set(
-          agent.key,
-          "Not moved to its community: too many agents keep their attention on this community",
+        this.attentionStopped.add(agent.key);
+        console.warn(
+          `Agent ${agent.key} attention stays on this device: too many agents keep their attention on this community`,
         );
-        this.update();
-        this.notify();
         continue;
       }
       const attempt = { binding, epoch: binding.connection.epoch };
       this.attentionMoves.set(agent.key, attempt);
       this.attentionStopped.delete(agent.key);
-      const stopped = (problem: string) => {
+      // Its stop updates the agents, so a move that stopped after a
+      // reconnect is tried again on the new connection.
+      const stopped = () => {
         if (this.attentionMoves.get(agent.key) !== attempt) return;
-        this.attentionStopped.set(
-          agent.key,
-          `Not moved to its community: ${problem}`,
-        );
+        this.attentionStopped.add(agent.key);
         this.update();
-        this.notify();
       };
       void this.migrateAttention(agent.key).then(
         () => {},
@@ -10000,7 +9993,7 @@ export class AgentsService extends Service implements Agents {
             queueMicrotask(() => this.moveAttention(this.state.running));
             return;
           }
-          stopped(error instanceof Error ? error.message : String(error));
+          stopped();
         },
       );
     }

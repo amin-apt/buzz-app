@@ -1645,7 +1645,7 @@ it("moves attention once this copy's claim on the agent lands after startup", as
   );
 });
 
-it("shows why a move stopped, and tries again after an edit here", async () => {
+it("logs why a move stopped, shows nothing, and tries again after an edit here", async () => {
   const f = await relayAttentionSetup({
     device: {
       ...deviceHere(),
@@ -1656,13 +1656,18 @@ it("shows why a move stopped, and tries again after an edit here", async () => {
       },
     },
   });
-  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   f.settleStartup();
   await vi.waitFor(() =>
-    expect(f.service.find(bot)?.attentionProblem).toBe(
-      "Not moved to its community: Fix or remove its unreadable attention first: interest/bad",
-    ),
+    expect(
+      warn.mock.calls.some(([, error]) =>
+        String(error).includes(
+          "Fix or remove its unreadable attention first: interest/bad",
+        ),
+      ),
+    ).toBe(true),
   );
+  expect(f.service.find(bot)?.attentionProblem).toBeUndefined();
   expect(f.ownerWrites).toHaveLength(0);
   // The owner removes it: the next try moves.
   await f.service.save(bot, { attention: { "interest/bad": null } });
