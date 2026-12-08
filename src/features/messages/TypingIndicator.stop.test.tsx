@@ -186,6 +186,28 @@ it("keeps the chooser in the channel when a remote agent types in the channel an
   ).toHaveAttribute("aria-haspopup");
   expect(screen.queryByRole("button", { name: /^Stop Agent/ })).toBeNull();
 });
+it("keeps the chooser in the channel when the only stoppable request is in a reply thread", () => {
+  const f = fixture();
+  const { session } = stoppableSession(f);
+  const replied = {
+    rows: [{ id: root, content: "First task", replyCount: 2 }],
+  };
+  const channels = { ...f.session.channels, window: () => replied };
+  // Channel typing keeps the cue; the request's root already has replies.
+  f.update([{ pubkey: agent, channelId: "channel" }], {
+    local: [localWork(agent, "request")],
+  });
+  render(
+    <TypingIndicator
+      session={{ ...session, channels } as unknown as typeof session}
+      channelId="channel"
+      inFlow
+      openActivity={() => true}
+      canOpenActivity={() => true}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /^Stop Agent/ })).toBeNull();
+});
 
 it("stops the exact controllable request from the general popover and permits retry after failure", async () => {
   const f = fixture();

@@ -697,7 +697,9 @@ export const TypingIndicator = memo(function TypingIndicator({
     threadRootId || !inFlow
       ? true
       : request.work
-        ? !request.work.thread
+        ? // As the cue decides: a reply thread is a thread, marked or not.
+          !request.work.thread &&
+          !threadRootsOf(rows).has(request.work.threadRootId)
         : !request.threadRootId;
   const only = singleRequests?.length === 1 ? singleRequests[0] : undefined;
   const single = only && !otherWork && shown(only) ? only : undefined;
