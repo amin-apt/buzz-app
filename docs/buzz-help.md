@@ -219,7 +219,8 @@ if that desktop app is up and running.
   **Drafts & sent** until you send it. **New DM** starts an empty one.
 - **Message media.** Point at a message or Tab to the **Hide** button on or next
   to its media. Select it to collapse the group, and select the label to show it
-  again. On a touchscreen, the control is always visible.
+  again. In a crowded forwarded gallery, the button has its own row above the
+  thumbnails. On a touchscreen, the control is always visible.
 - **File downloads.** In the desktop app, a file card
   that downloads when chosen saves to Downloads once and then opens that copy;
   right-click it to **Show in Finder** (or **Show in folder**) or **Download

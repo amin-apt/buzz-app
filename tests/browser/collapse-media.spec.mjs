@@ -5,6 +5,7 @@ import { open, settle } from "./timeline.mjs";
 
 const mediaOrigin = "https://primary.example/media/";
 const clipUrl = `${mediaOrigin}sample.mp4`;
+const longClipUrl = `${mediaOrigin}sample-long.mp4`;
 const mediaPreview = "[data-media-preview]";
 const box = (element) =>
   element.evaluate((node) => node.getBoundingClientRect().toJSON());
@@ -39,7 +40,9 @@ async function openMediaFixture(page, app) {
         new URL(
           gif
             ? "../fixtures/attachment-media/animated.gif"
-            : "../fixtures/message-gallery/assets/sample.mp4",
+            : url === longClipUrl
+              ? "../fixtures/message-gallery/assets/sample-long.mp4"
+              : "../fixtures/message-gallery/assets/sample.mp4",
           import.meta.url,
         ),
       ),
@@ -114,7 +117,12 @@ test("a GIF stays collapsed after reload and collapsing a playing clip stops it"
     page.getByRole("dialog", { name: /image (attachment|viewer)/i }),
   ).toHaveCount(0);
 
-  const videoRow = row(append("Video clip", [videoTag]));
+  // The clip must still be playing through the hit-target checks on slow runners.
+  const videoRow = row(
+    append("Video clip", [
+      ["imeta", `url ${longClipUrl}`, "m video/mp4", "dim 320x180"],
+    ]),
+  );
   const video = videoRow.locator("video");
   await button(videoRow, "Play video").click();
   await expect(video).toHaveJSProperty("paused", false);
@@ -478,6 +486,101 @@ test("keeps both centers in a small mixed gallery clickable", async ({
   });
 });
 
+function forwardGallery(row, append, content) {
+  const tags = [
+    ...["first", "second", "third"].map((name) => imageTag(name, 48, 32)),
+    videoTag,
+  ];
+  const snapshot = {
+    id: "d".repeat(64),
+    channelId: "original",
+    authorId: "e".repeat(64),
+    authorName: "Original Author",
+    createdAt: 1700000000,
+    content,
+    attachmentUrls: tags.map((tag) => tag[1].slice(4)),
+  };
+  const quote = `Forwarded message from ${snapshot.authorName} · ${new Date(snapshot.createdAt * 1000).toISOString()}\n\n> ${content}`;
+  const target = row(
+    append(quote, [["buzz:forward", "1", JSON.stringify(snapshot)], ...tags]),
+  );
+  const card = target.getByRole("group", {
+    name: /Forwarded message from Original Author/,
+  });
+  return { target, card };
+}
+
+const center = (rect) => ({
+  x: (rect.left + rect.right) / 2,
+  y: (rect.top + rect.bottom) / 2,
+});
+
+async function pointerClick(page, locator, point) {
+  const target = await locator.evaluateHandle((element) => {
+    let clicked = false;
+    element.addEventListener(
+      "click",
+      () => {
+        clicked = true;
+      },
+      { once: true },
+    );
+    return {
+      hit: (x, y) => element.contains(document.elementFromPoint(x, y)),
+      clicked: () => clicked,
+    };
+  });
+  try {
+    const hit = await target.evaluate(
+      (probe, { x, y }) => probe.hit(x, y),
+      point,
+    );
+    await page.mouse.click(point.x, point.y);
+    expect(hit, `pointer hit at ${point.x}, ${point.y}`).toBe(true);
+    expect(await target.evaluate((probe) => probe.clicked())).toBe(true);
+  } finally {
+    await target.dispose();
+  }
+}
+
+async function alignForPointer(page, history, control) {
+  await control.evaluate((node) => {
+    const history = node.closest("[data-message-scroller]");
+    const clip = history.getBoundingClientRect();
+    const target = node.getBoundingClientRect();
+    history.scrollTop +=
+      (target.top + target.bottom - clip.top - clip.bottom) / 2;
+  });
+  await settle(page, history);
+}
+
+const longCaption =
+  "Open the photo album from the late afternoon on the river bank";
+
+async function openCrowdedForward(page, app) {
+  await page.setViewportSize({ width: 480, height: 800 });
+  await page.addInitScript(() =>
+    localStorage.setItem("buzz-font-scale.v1", "2"),
+  );
+  const { history, row, append } = await openMediaFixture(page, app);
+  const { card, target } = forwardGallery(
+    row,
+    append,
+    `[${longCaption}](https://example.org/gallery)`,
+  );
+  const previews = card.locator(mediaPreview);
+  await expect(previews).toHaveCount(4);
+  await expect(previews.first()).toHaveAttribute("data-image-ready", "true");
+  return { history, card, target, previews };
+}
+
+async function scrollFromLatest(page, history, offset) {
+  await history.evaluate((element, offset) => {
+    element.scrollTop = element.scrollHeight - element.clientHeight - offset;
+  }, offset);
+  await settle(page, history);
+}
+
 for (const adjacent of ["expand control", "wrapped caption link"]) {
   test(`keeps the forwarded gallery and its ${adjacent} clickable at narrow width`, async ({
     page,
@@ -487,32 +590,14 @@ for (const adjacent of ["expand control", "wrapped caption link"]) {
     await page.addInitScript(() =>
       localStorage.setItem("buzz-font-scale.v1", "2"),
     );
-    const { row, append } = await openMediaFixture(page, app);
-    const tags = [
-      ...["first", "second", "third"].map((name) => imageTag(name, 48, 32)),
-      videoTag,
-    ];
-    const snapshot = {
-      id: "d".repeat(64),
-      channelId: "original",
-      authorId: "e".repeat(64),
-      authorName: "Original Author",
-      createdAt: 1700000000,
-      content:
-        adjacent === "expand control"
-          ? "The still frames show changes in the light over the water. In the first image a cloud passes over the lake. A second image catches the last light, and the clip follows the water as the sky grows dark."
-          : "[Open the photo album](https://example.org/gallery)",
-      attachmentUrls: tags
-        .filter((tag) => tag[0] === "imeta")
-        .map((tag) => tag[1].slice(4)),
-    };
-    const quote = `Forwarded message from ${snapshot.authorName} · ${new Date(snapshot.createdAt * 1000).toISOString()}\n\n> ${snapshot.content}`;
-    const target = row(
-      append(quote, [["buzz:forward", "1", JSON.stringify(snapshot)], ...tags]),
+    const { history, row, append } = await openMediaFixture(page, app);
+    const { target, card } = forwardGallery(
+      row,
+      append,
+      adjacent === "expand control"
+        ? "The still frames show changes in the light over the water. In the first image a cloud passes over the lake. A second image catches the last light, and the clip follows the water as the sky grows dark."
+        : "[Open the photo album](https://example.org/gallery)",
     );
-    const card = target.getByRole("group", {
-      name: /Forwarded message from Original Author/,
-    });
     const previews = card.locator(mediaPreview);
     const hide = button(card, "Hide 4 photos and videos");
     const viewer = page.getByRole("dialog", { name: "Image viewer" });
@@ -525,8 +610,7 @@ for (const adjacent of ["expand control", "wrapped caption link"]) {
           name: "Open the photo album",
         })
       : button(card, "Show full message");
-    await nearby.scrollIntoViewIfNeeded();
-    await previews.first().hover();
+    await alignForPointer(page, history, nearby);
     const fragments = await nearby.evaluate((node) =>
       Array.from(node.getClientRects(), (rect) => rect.toJSON()),
     );
@@ -580,7 +664,13 @@ for (const adjacent of ["expand control", "wrapped caption link"]) {
     else {
       const collapse = button(card, "Show less");
       await expect(collapse).toHaveAttribute("aria-expanded", "true");
-      await collapse.click();
+      await alignForPointer(page, history, collapse);
+      const point = center(await box(collapse));
+      await page.mouse.move(point.x, point.y);
+      await expect.poll(() => opacity(hide)).toBe(1);
+      await pointerClick(page, collapse, point);
+      await expect(nearby).toHaveAttribute("aria-expanded", "false");
+      await expect(previews).toHaveCount(4);
     }
 
     expect(hit.belongsToTarget).toBe(true);
@@ -593,14 +683,15 @@ for (const adjacent of ["expand control", "wrapped caption link"]) {
     expect(disclosureBounds.bottom).toBeLessThanOrEqual(cardBounds.bottom);
 
     for (const preview of [previews.first(), previews.nth(1)]) {
-      await preview.scrollIntoViewIfNeeded();
+      await alignForPointer(page, history, preview);
       await clickPreviewCenter(page, preview, hide);
       await expect(viewer).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(viewer).toHaveCount(0);
     }
-    await previews.first().scrollIntoViewIfNeeded();
-    await previews.first().hover();
+    await alignForPointer(page, history, previews.first());
+    const tile = center(await box(previews.first()));
+    await page.mouse.move(tile.x, tile.y);
     await expect.poll(() => opacity(hide)).toBe(1);
     const control = await box(hide);
     const media = await box(previews.first());
@@ -619,11 +710,178 @@ for (const adjacent of ["expand control", "wrapped caption link"]) {
   });
 }
 
+for (const expanded of [false, true]) {
+  test(`keeps the forwarded gallery disclosure reachable with its ${expanded ? "expanded" : "folded"} caption`, async ({
+    page,
+    app,
+  }, info) => {
+    const { history, card, previews } = await openCrowdedForward(page, app);
+    const expand = button(card, "Show full message");
+    const less = button(card, "Show less");
+    const hide = button(card, "Hide 4 photos and videos");
+    const show = button(card, "4 photos and videos");
+    if (expanded) {
+      await alignForPointer(page, history, expand);
+      await pointerClick(page, expand, center(await box(expand)));
+      await expect(less).toHaveAttribute("aria-expanded", "true");
+    }
+    const geometry = () =>
+      history.evaluate(
+        (element, selector) => ({
+          scroll: element.scrollTop,
+          clip: element.getBoundingClientRect().toJSON(),
+          gallery: [...element.querySelectorAll(selector)].map((tile) =>
+            tile.getBoundingClientRect().toJSON(),
+          ),
+        }),
+        mediaPreview,
+      );
+    for (const offset of [79, 72]) {
+      if (offset === 79) await page.mouse.move(10, 65);
+      await scrollFromLatest(page, history, offset);
+      await expect.poll(() => opacity(hide)).toBe(offset === 79 ? 0 : 1);
+      const before = await geometry();
+      if (offset === 79) {
+        await page.screenshot({
+          path: info.outputPath("crowded-pointer-off.png"),
+        });
+      }
+      const tile = center(await box(previews.first()));
+      await page.mouse.move(tile.x, tile.y);
+      await expect.poll(() => opacity(hide)).toBe(1);
+      const after = await geometry();
+      const disclosure = await box(hide);
+      const point = center(disclosure);
+      const words = await hide.evaluate((node) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let text = walker.nextNode();
+        while (text && !text.textContent.trim()) text = walker.nextNode();
+        return [...text.textContent.matchAll(/\S+/g)].map(
+          ({ 0: word, index }) => {
+            const range = document.createRange();
+            range.setStart(text, index);
+            range.setEnd(text, index + word.length);
+            return [...range.getClientRects()].every((r) =>
+              node.contains(
+                document.elementFromPoint(r.right - 1, (r.top + r.bottom) / 2),
+              ),
+            );
+          },
+        );
+      });
+      await info.attach(`gallery at ${offset} from latest`, {
+        body: JSON.stringify({ before, after, tile, disclosure, point, words }),
+        contentType: "application/json",
+      });
+      await page.screenshot({ path: info.outputPath(`crowded-${offset}.png`) });
+      expect(after).toEqual(before);
+      expect(disclosure.top).toBeGreaterThanOrEqual(after.clip.top);
+      expect(disclosure.bottom).toBeLessThanOrEqual(
+        (await box(previews.first())).top,
+      );
+      expect(words.every(Boolean)).toBe(true);
+      if (offset === 72) {
+        await pointerClick(page, hide, point);
+        await expect(previews).toHaveCount(0);
+        await alignForPointer(page, history, show);
+        await page.screenshot({
+          path: info.outputPath("crowded-collapsed.png"),
+        });
+        await pointerClick(page, show, center(await box(show)));
+        await expect(previews).toHaveCount(4);
+      }
+    }
+    if (!expanded) {
+      await alignForPointer(page, history, expand);
+      await pointerClick(page, expand, center(await box(expand)));
+    }
+    const link = card.getByRole("link", { name: longCaption });
+    await alignForPointer(page, history, less);
+    const last = await link.evaluate((element) =>
+      [...element.getClientRects()].at(-1).toJSON(),
+    );
+    await link.evaluate((element) =>
+      element.addEventListener("click", (event) => event.preventDefault(), {
+        once: true,
+      }),
+    );
+    await pointerClick(page, link, center(last));
+    await expect(previews).toHaveCount(4);
+    await alignForPointer(page, history, less);
+    await pointerClick(page, less, center(await box(less)));
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
+    await expect(previews).toHaveCount(4);
+
+    await scrollFromLatest(page, history, 79);
+    const tile = center(await box(previews.first()));
+    await page.mouse.move(tile.x, tile.y);
+    await page.mouse.click(tile.x, tile.y, { button: "right" });
+    await expect(
+      page.getByRole("menuitem", { name: "Copy image", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.mouse.click(tile.x, tile.y);
+    await expect(
+      page.getByRole("button", { name: "Close fullscreen viewer" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await scrollFromLatest(page, history, 79);
+    const videoTile = previews.last();
+    const videoPoint = center(await box(videoTile));
+    await page.mouse.move(videoPoint.x, videoPoint.y);
+    await expect.poll(() => opacity(hide)).toBe(1);
+    await pointerClick(page, videoTile, videoPoint);
+    const review = page.getByRole("dialog", { name: "Video review" });
+    await expect(review).toBeVisible();
+    await expect
+      .poll(() =>
+        review.locator("video").evaluate((video) => video.currentTime),
+      )
+      .toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await expect(review).toHaveCount(0);
+
+    await page.mouse.move(10, 65);
+    await expand.focus();
+    await page.keyboard.press("Tab");
+    await expect(hide).toBeFocused();
+    await expect.poll(() => opacity(hide)).toBe(1);
+    await page.screenshot({
+      path: info.outputPath("crowded-keyboard-focus.png"),
+    });
+    await page.keyboard.press("Enter");
+    await expect(show).toBeFocused();
+    await expect(previews).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(hide).toBeFocused();
+    await expect(previews).toHaveCount(4);
+  });
+}
+
 test.describe("without hover", () => {
   test.use({
     hasTouch: true,
     isMobile: true,
     viewport: { width: 480, height: 800 },
+  });
+
+  test("keeps the crowded forwarded disclosure visible and tappable", async ({
+    page,
+    app,
+  }) => {
+    const { history, card, previews } = await openCrowdedForward(page, app);
+    const hide = button(card, "Hide 4 photos and videos");
+    await scrollFromLatest(page, history, 79);
+    await expect.poll(() => opacity(hide)).toBe(1);
+    const point = center(await box(hide));
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(previews).toHaveCount(0);
+    const show = button(card, "4 photos and videos");
+    await alignForPointer(page, history, show);
+    const restored = center(await box(show));
+    await page.touchscreen.tap(restored.x, restored.y);
+    await expect(previews).toHaveCount(4);
   });
 
   test("always shows an actionable label on both light and dark media", async ({

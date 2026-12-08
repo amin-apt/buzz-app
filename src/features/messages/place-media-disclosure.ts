@@ -108,6 +108,51 @@ function surroundingTargets(
   });
 }
 
+function clippingBounds(element: HTMLElement) {
+  const { documentElement } = element.ownerDocument;
+  let left = 0;
+  let top = 0;
+  let right = documentElement.clientWidth;
+  let bottom = documentElement.clientHeight;
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    if (overflowX === "visible" && overflowY === "visible") continue;
+    const rect = parent.getBoundingClientRect();
+    const x = rect.left + parent.clientLeft;
+    const y = rect.top + parent.clientTop;
+    if (overflowX !== "visible") {
+      left = Math.max(left, x);
+      right = Math.min(right, x + parent.clientWidth);
+    }
+    if (overflowY !== "visible") {
+      top = Math.max(top, y);
+      bottom = Math.min(bottom, y + parent.clientHeight);
+    }
+  }
+  return new DOMRect(
+    left,
+    top,
+    Math.max(0, right - left),
+    Math.max(0, bottom - top),
+  );
+}
+
+function labelWidth(label: HTMLElement, wrapped: boolean) {
+  const text = label.ownerDocument.createRange();
+  text.selectNodeContents(label);
+  if (!wrapped) return text.getBoundingClientRect().width;
+  // Read the unwrapped width when reconsidering a reserved row after resize.
+  // Using its wrapped width would immediately move it back above the caption.
+  label.style.whiteSpace = "nowrap";
+  const width = text.getBoundingClientRect().width;
+  label.style.removeProperty("white-space");
+  return width;
+}
+
 export function placeMediaDisclosure(
   group: HTMLElement,
   list: HTMLElement,
@@ -117,7 +162,7 @@ export function placeMediaDisclosure(
 ) {
   const button = overlay.querySelector("button");
   const icon = button?.querySelector("svg");
-  const label = button?.querySelector("span.truncate");
+  const label = button?.querySelector<HTMLElement>("[data-disclosure-label]");
   const content = label?.parentElement;
   const previews = Array.from(list.children);
   const first = previews[0];
@@ -134,6 +179,41 @@ export function placeMediaDisclosure(
   });
   const preview = position(first.getBoundingClientRect());
   if (!preview.width || !preview.height) return;
+  const style = getComputedStyle(button);
+  // The inline Button's padding supplies the same spacing as the media inset.
+  const inset = Number.parseFloat(style.paddingInlineStart);
+  const minimum = Number.parseFloat(style.minBlockSize);
+  const reserved = group.hasAttribute("data-disclosure-row");
+  const width = Math.ceil(
+    labelWidth(label, reserved) +
+      icon.getBoundingClientRect().width +
+      Number.parseFloat(getComputedStyle(content).columnGap) +
+      inset +
+      Number.parseFloat(style.paddingInlineEnd),
+  );
+  const card = group.closest("[data-forwarded-attachments]")?.parentElement;
+  const gridCard = card && list.hasAttribute("data-image-grid") ? card : null;
+  const clip = gridCard && clippingBounds(group);
+  if (gridCard && clip) {
+    const cardBox = gridCard.getBoundingClientRect();
+    const available =
+      Math.min(clip.right, cardBox.right) - Math.max(clip.left, cardBox.left);
+    // Every overlay position has the same inline limit. Reserving this row
+    // depends on width, so hover and vertical scrolling cannot change layout.
+    if (available > 0 && width > available) {
+      if (!reserved) group.setAttribute("data-disclosure-row", "");
+      return;
+    }
+  }
+  if (reserved) group.removeAttribute("data-disclosure-row");
+  const height = reserved ? minimum : button.getBoundingClientRect().height;
+  const normal = {
+    start: preview.start + inset,
+    top: preview.top + inset,
+    width: Math.min(width, Math.max(minimum, preview.width - 2 * inset)),
+    height,
+  };
+
   const previewsInRow = new Set([
     ...previews,
     ...(row?.querySelectorAll("[data-media-preview]") ?? []),
@@ -141,26 +221,6 @@ export function placeMediaDisclosure(
   const media = Array.from(previewsInRow, (item) =>
     position(item.getBoundingClientRect()),
   );
-  const style = getComputedStyle(button);
-  // The inline Button's padding supplies the same spacing as the media inset.
-  const inset = Number.parseFloat(style.paddingInlineStart);
-  const minimum = Number.parseFloat(style.minBlockSize);
-  const height = button.getBoundingClientRect().height;
-  const text = group.ownerDocument.createRange();
-  text.selectNodeContents(label);
-  const width = Math.ceil(
-    text.getBoundingClientRect().width +
-      icon.getBoundingClientRect().width +
-      Number.parseFloat(getComputedStyle(content).columnGap) +
-      inset +
-      Number.parseFloat(style.paddingInlineEnd),
-  );
-  const normal = {
-    start: preview.start + inset,
-    top: preview.top + inset,
-    width: Math.min(width, Math.max(minimum, preview.width - 2 * inset)),
-    height,
-  };
 
   const controls = Array.from(previewsInRow).flatMap((item) =>
     Array.from(
@@ -186,7 +246,6 @@ export function placeMediaDisclosure(
     candidate.top >= preview.top &&
     candidate.top + candidate.height <= preview.top + preview.height;
   if (!clears(normal) || !fitsOnPreview(normal)) {
-    const card = group.closest("[data-forwarded-attachments]")?.parentElement;
     const surface = card ?? row ?? group;
     const bounds = position(surface.getBoundingClientRect());
     if (!bounds.width) return;
@@ -226,6 +285,42 @@ export function placeMediaDisclosure(
     );
     if (besidePreview) placed = besidePreview;
     else {
+      if (gridCard && clip) {
+        const gallery = position(list.getBoundingClientRect());
+        const visible = position(clip);
+        const below = {
+          ...beside,
+          start: Math.max(
+            bounds.start,
+            visible.start,
+            Math.min(
+              normal.start,
+              bounds.start + bounds.width - width,
+              visible.start + visible.width - width,
+            ),
+          ),
+          top: gallery.top + gallery.height + inset,
+        };
+        const navigation = gridCard
+          .closest("[data-message-scroller]")
+          ?.parentElement?.querySelector<HTMLElement>("[data-jump-to-latest]");
+        if (
+          fits(below) &&
+          below.start >= visible.start &&
+          below.start + below.width <= visible.start + visible.width &&
+          below.top >= visible.top &&
+          below.top + below.height <= visible.top + visible.height &&
+          clearsNearby(below) &&
+          !media.some((item) => overlaps(below, item)) &&
+          (!navigation ||
+            navigation.closest("[inert]") ||
+            getComputedStyle(navigation).visibility !== "visible" ||
+            !overlaps(below, position(navigation.getBoundingClientRect())))
+        ) {
+          updatePosition(overlay, below);
+          return;
+        }
+      }
       // This band stays outside the preview without changing the message's
       // layout. Fit the label in the row and leave room for any controls in
       // that band, including the caption and the forwarded-card toggle.

@@ -773,7 +773,7 @@ html[data-keyboard-navigation] .authorLink:focus-visible {
   max-width: 100%;
   user-select: none;
 }
-.mediaGroup:not([data-collapsed]) > .mediaDisclosure {
+.mediaGroup:not([data-collapsed], [data-disclosure-row]) > .mediaDisclosure {
   position: absolute;
   z-index: 1;
   pointer-events: none;
@@ -784,6 +784,26 @@ html[data-keyboard-navigation] .authorLink:focus-visible {
 }
 .mediaDisclosure > button {
   pointer-events: auto;
+}
+/* A crowded forwarded grid keeps its label in the flow before the previews.
+   Use the card's end padding without changing the grid's inline measure. */
+.mediaGroup[data-disclosure-row]:not([data-collapsed]) > .mediaDisclosure {
+  inline-size: calc(100% + var(--space-3));
+  max-inline-size: none;
+  margin-inline-end: calc(-1 * var(--space-3));
+  margin-block-start: calc(-1 * var(--space-2));
+  margin-block-end: var(--space-1);
+}
+:where(.mediaGroup[data-disclosure-row]) > .mediaDisclosure > button {
+  justify-content: flex-start;
+  text-align: start;
+}
+:where(.mediaGroup[data-disclosure-row])
+  > .mediaDisclosure
+  [data-disclosure-label] {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 @media (hover: hover) {
   .mediaGroup:not([data-collapsed])

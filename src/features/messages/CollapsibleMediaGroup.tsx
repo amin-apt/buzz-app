@@ -85,7 +85,10 @@ export function CollapsibleMediaGroup({
       placeMediaDisclosure(container, images, overlay, row, toolbar);
     };
     const resize = new ResizeObserver(place);
-    const actionPosition = new MutationObserver(place);
+    const placeOverlay = () => {
+      if (!container.hasAttribute("data-disclosure-row")) place();
+    };
+    const actionPosition = new MutationObserver(placeOverlay);
     let previews: Element[] = [];
     const refreshPreviews = () => {
       const next = Array.from(images.children);
@@ -109,8 +112,8 @@ export function CollapsibleMediaGroup({
     });
     // The floating action bar mounts on demand. Capture its toggle even
     // before the first toolbar element has been measured.
-    row?.addEventListener("toggle", place, true);
-    row?.addEventListener("animationend", place);
+    row?.addEventListener("toggle", placeOverlay, true);
+    row?.addEventListener("animationend", placeOverlay);
     const fonts = container.ownerDocument.fonts;
     fonts?.addEventListener("loadingdone", place);
     refreshPreviews();
@@ -119,8 +122,8 @@ export function CollapsibleMediaGroup({
       resize.disconnect();
       mutations.disconnect();
       actionPosition.disconnect();
-      row?.removeEventListener("toggle", place, true);
-      row?.removeEventListener("animationend", place);
+      row?.removeEventListener("toggle", placeOverlay, true);
+      row?.removeEventListener("animationend", placeOverlay);
     };
   }, [collapsed]);
   const groupLabel = label === "Image" ? "1 image" : label;
@@ -148,7 +151,7 @@ export function CollapsibleMediaGroup({
           }}
         >
           <Caret size={14} aria-hidden="true" />
-          <span className="truncate">
+          <span className="truncate" data-disclosure-label="">
             {collapsed ? label : `Hide ${label.toLowerCase()}`}
           </span>
         </Button>
