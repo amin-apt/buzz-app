@@ -163,16 +163,22 @@ export async function removeAttentionWakes(
       await storage.set(key, null);
 }
 
-/** Whether any of the agent's one-off sessions, of any type, that started
+/** Whether any of the agent's one-off sessions of its current type that started
  * from `since` kept the key of the turn that started it: only those can be
  * priced by watch. */
-function keyedSince(storage: AgentStore, agent: AgentKey, since: number) {
+function keyedSince(
+  storage: AgentStore,
+  type: string,
+  agent: AgentKey,
+  since: number,
+) {
   for (const key of storage.keys()) {
     if (!key.startsWith(STANDALONE_PREFIX)) continue;
-    // `type:agent:day`; an agent key's host is percent-encoded, so holds no
-    // colon.
-    const [, owner, day] = key.slice(STANDALONE_PREFIX.length).split(":");
+    // `type:agent:day`, under the runtime's bare type id; an agent key's
+    // host is percent-encoded, so holds no colon.
+    const [kind, owner, day] = key.slice(STANDALONE_PREFIX.length).split(":");
     if (
+      kind !== type ||
       owner !== agent ||
       !/^\d{1,9}$/.test(day ?? "") ||
       (Number(day) + 1) * DAY <= since
@@ -197,6 +203,23 @@ function keyedSince(storage: AgentStore, agent: AgentKey, since: number) {
     } catch {}
   }
   return false;
+}
+
+type Sessions = Awaited<ReturnType<NonNullable<RegisteredAgentType["usage"]>>>;
+/** Each agent's cost read in flight, by type and agent: calls that come
+ * while one runs wait for it rather than starting another, as a harness
+ * that keeps no cache would read everything again. One that outlasts a
+ * call's wait is no longer shared, so a read that never ends holds up only
+ * the calls of that wait, and at most one read starts each wait. */
+const reading = new Map<string, Promise<Sessions>>();
+function shared(id: string, read: () => Promise<Sessions>) {
+  const running = reading.get(id);
+  if (running) return running;
+  const started = read().finally(() => {
+    if (reading.get(id) === started) reading.delete(id);
+  });
+  reading.set(id, started);
+  return started;
 }
 
 /** The slug of the watch a standalone turn's key names: `watch/ID`,
@@ -234,8 +257,9 @@ export async function attentionSpend(
       "This agent's type reports no usage here, so cost is unknown.",
     );
   // A turn can answer a day after it started.
-  if (!keyedSince(storage, key, start - DAY)) return result();
-  let sessions: Awaited<ReturnType<NonNullable<RegisteredAgentType["usage"]>>>;
+  if (!keyedSince(storage, type.id, key, start - DAY)) return result();
+  const { usage } = type;
+  let sessions: Sessions;
   try {
     // Usage's window, not just the week: a harness that shares one read
     // between concurrent callers keeps only what the first one asked for.
@@ -244,20 +268,27 @@ export async function attentionSpend(
     // wait ends here on its own, as not every harness stops when asked.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stop: (() => void) | undefined;
+    const id = `${type.key}:${key}`;
+    const read = shared(id, () =>
+      usage(agent, {
+        since: usageSince(lastDays(now, DEFAULT_DAYS)),
+        signal,
+      }),
+    );
     [sessions] = await Promise.race([
-      Promise.all([
-        type.usage(agent, {
-          since: usageSince(lastDays(now, DEFAULT_DAYS)),
-          signal,
-        }),
-        loadPrices().catch(() => {}),
-      ]),
+      Promise.all([read, loadPrices().catch(() => {})]),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`no answer in ${READ_TIMEOUT_MS / 1000} s`)),
-          READ_TIMEOUT_MS,
-        );
-        stop = () => reject(signal.reason);
+        const unshare = () => {
+          if (reading.get(id) === read) reading.delete(id);
+        };
+        timer = setTimeout(() => {
+          unshare();
+          reject(new Error(`no answer in ${READ_TIMEOUT_MS / 1000} s`));
+        }, READ_TIMEOUT_MS);
+        stop = () => {
+          unshare();
+          reject(signal.reason);
+        };
         if (signal.aborted) stop();
         else signal.addEventListener("abort", stop, { once: true });
       }),

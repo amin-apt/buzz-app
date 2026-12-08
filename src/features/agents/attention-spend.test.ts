@@ -267,3 +267,56 @@ it("prices the turns of an agent outside its home community", async () => {
   expect(usage).toHaveBeenCalled();
   expect(spend.watches["watch/asks"]).toMatchObject({ cost_usd: 1 });
 });
+
+it("prices only the turns of the agent's current type", async () => {
+  const storage = memory();
+  // Kept while the agent was a Goose agent; it is a Codex agent now.
+  await standaloneSessions(storage, "goose", AGENT, () => NOW).add(
+    "s1",
+    "watch/asks",
+  );
+  const usage = vi.fn(async () => []);
+  await attentionSpend(
+    storage,
+    AGENT,
+    { ...agent, type: "codex" } as Agent,
+    {
+      key: "buzz.codex/codex",
+      id: "codex",
+      usage,
+    } as unknown as RegisteredAgentType,
+    new AbortController().signal,
+    NOW,
+  );
+  expect(usage).not.toHaveBeenCalled();
+});
+
+it("shares one read between calls that overlap", async () => {
+  const storage = memory();
+  await standaloneSessions(storage, "goose", AGENT, () => NOW).add(
+    "s1",
+    "watch/asks",
+  );
+  let answer: (sessions: SessionUsage[]) => void = () => {};
+  const usage = vi.fn(
+    () =>
+      new Promise<SessionUsage[]>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const call = () =>
+    attentionSpend(
+      storage,
+      AGENT,
+      agent,
+      goose(usage),
+      new AbortController().signal,
+      NOW,
+    );
+  const calls = [call(), call()];
+  await vi.waitFor(() => expect(usage).toHaveBeenCalled());
+  answer([session("s1", NOW, 1, "watch/asks")]);
+  for (const spend of await Promise.all(calls))
+    expect(spend.watches["watch/asks"]).toMatchObject({ cost_usd: 1 });
+  expect(usage).toHaveBeenCalledTimes(1);
+});
