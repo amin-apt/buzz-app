@@ -9998,7 +9998,12 @@ export class AgentsService extends Service implements Agents {
             this.attentionMoving.has(other.key) &&
             this.bindingOf(other)?.session === session,
         ).length;
-      if (held + 3 > ARTIFACT_SYNC_MAX_VIEWS) {
+      // One whose add may have landed finishes its move, so its attention
+      // takes edits again.
+      if (
+        held + 3 > ARTIFACT_SYNC_MAX_VIEWS &&
+        !this.records[agent.key]?.attentionJoining
+      ) {
         this.attentionMoves.set(agent.key, {
           binding,
           epoch: binding.connection.epoch,
@@ -10233,12 +10238,24 @@ export class AgentsService extends Service implements Agents {
         agentSubject(identity.pubkey),
         controller.signal,
       );
-      if (joined?.id !== channel || !joined.members?.includes(identity.pubkey))
+      if (
+        joined?.id !== channel ||
+        !joined.members?.includes(identity.pubkey)
+      ) {
+        if (added.status !== "uncertain")
+          throw new Error("The agent is not in its attention channel yet");
+        // Find, read after the add's answer was lost, shows it didn't land:
+        // edits here count again.
+        await this.changeNow(key, async (current) => {
+          if (!current) return null;
+          if (current.attentionJoining !== channel) return current;
+          const { attentionJoining: _, ...rest } = current;
+          return rest;
+        });
         throw new Error(
-          added.status === "uncertain"
-            ? "Buzz couldn't confirm the agent joined its attention channel; it tries again after Buzz restarts"
-            : "The agent is not in its attention channel yet",
+          "Buzz couldn't confirm the agent joined its attention channel; it tries again after Buzz restarts",
         );
+      }
     }
     // What the switch keeps from the community and drops from here.
     const result: AttentionMigration = {
@@ -10275,6 +10292,16 @@ export class AgentsService extends Service implements Agents {
       const { attentionJoining: _, ...moved } = mirrored(current, back);
       return { ...moved, attentionStorage: "relay" };
     });
+    // A source that completed or a timer that ran out while its removal was
+    // refused (between the add and the switch) is removed now.
+    void Promise.resolve()
+      .then(() => runnersOf(this).removeFinished(key))
+      .catch((error) =>
+        console.warn(
+          "Finished attention was not removed after the move",
+          error,
+        ),
+      );
     return result;
   }
   private async ensureAttention(

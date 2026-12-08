@@ -203,21 +203,12 @@ export function createConfigChannels(
       role: MemberRole | undefined,
     ) => Omit<MemberChange, "pubkey"> | undefined,
   ): Promise<MemberResult> {
-    const result = await administerMember(
+    return administerMember(
       session.memberAdministration,
       channel,
       pubkey,
       decide,
     );
-    // An earlier change whose result is unknown fences the channel, so this
-    // one fails before it publishes; that earlier one may still land, so for
-    // the same change the answer is unknown, not a failure.
-    const { operation } = session.memberAdministration.snapshot(channel);
-    return result.status === "failed" &&
-      operation?.status === "uncertain" &&
-      operation.change.pubkey === pubkey
-      ? { status: "uncertain", ...(result.error && { error: result.error }) }
-      : result;
   }
 
   async function owns(pubkey: string, signal?: AbortSignal) {

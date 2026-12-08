@@ -868,10 +868,53 @@ export class AgentRunners {
    * said when it was read: one waiting for room keeps what it arrived as. */
   private readonly readAddressable = new WeakMap<RelayEvent, boolean>();
   private readonly sourceJobs = new Map<Job, string>();
+  /** Timer turns running now, by agent key. */
+  private readonly timerJobs = new Map<Job, string>();
   private readonly failedSources = new WeakSet<AttentionObject>();
   /** Wakes whose failure to start was reported, until one of their turns
    * starts again, so a failing repeat reports once. */
   private readonly reportedWakes = new Set<string>();
+  /** Whether a turn for `object` is queued or still running. */
+  private pending(key: AgentKey, object: AttentionObject) {
+    const runner = this.runners.get(key);
+    return (
+      [...this.sourceJobs, ...this.timerJobs].some(
+        ([job, agent]) => agent === key && job.matched?.object === object,
+      ) || !!runner?.queues.watch.some((job) => job.matched?.object === object)
+    );
+  }
+  /** Removes what this device's runs finished whose removal never landed
+   * (a move refused it): a source that completed, a timer that ran out. */
+  async removeFinished(key: AgentKey) {
+    const record = this.host.record(key);
+    const now = Math.floor(Date.now() / 1000);
+    for (const object of Object.values(record.attention)) {
+      const value = object.value;
+      const revision = this.host.revision?.(key, object.slug);
+      if (sourceCompleted(record.sourceRuns, object)) {
+        await this.completeSource(key, object, revision);
+        continue;
+      }
+      const state = record.timers?.[object.slug];
+      // A turn still queued or running removes it when it ends.
+      if (
+        value.type !== "timer" ||
+        this.pending(key, object) ||
+        !state?.used ||
+        !timerSpent(value, timerState(value, state, now), now)
+      )
+        continue;
+      await this.host.change(
+        key,
+        (current) =>
+          current.attention[object.slug] === object
+            ? setAttention(current, object.slug, null)
+            : current,
+        false,
+        { slug: object.slug, head: revision },
+      );
+    }
+  }
   /** A terminal producer retains its registration until every queued turn settles. */
   async completeSource(
     key: AgentKey,
@@ -883,14 +926,7 @@ export class AgentRunners {
     // attention's store then refuses never runs the producer again.
     await this.host.change(key, (record) => {
       if (record.attention[object.slug] !== object) return record;
-      const pending =
-        [...this.sourceJobs].some(
-          ([job, agent]) => agent === key && job.matched?.object === object,
-        ) ||
-        this.runners
-          .get(key)
-          ?.queues.watch.some((job) => job.matched?.object === object);
-      remove = !pending && !this.failedSources.has(object);
+      remove = !this.pending(key, object) && !this.failedSources.has(object);
       return {
         ...record,
         sourceRuns: {
@@ -3727,6 +3763,7 @@ export class AgentRunners {
     runner.busy.add(lane);
     this.noteWorking();
     if (job.trigger.type === "source") this.sourceJobs.set(job, agent.key);
+    if (job.trigger.type === "timer") this.timerJobs.set(job, agent.key);
     const lifetime = runner.controller.signal;
     const signal = AbortSignal.any([
       lifetime,
@@ -4090,6 +4127,7 @@ export class AgentRunners {
         job.guardedWake?.current();
         job.guardedWake?.drop();
         this.sourceJobs.delete(job);
+        this.timerJobs.delete(job);
         if (
           lifetime.aborted ||
           !working.ok() ||
