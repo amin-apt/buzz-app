@@ -38,6 +38,7 @@ async function hoverNeighborToolbar(page, history) {
 
 for (const density of ["default", "compact"]) {
   test(`gutter marks preview, expand and reveal title messages in ${density} density`, async ({
+    browserName,
     page,
   }, testInfo) => {
     const server = await createServer({
@@ -105,6 +106,7 @@ for (const density of ["default", "compact"]) {
         });
         if (width === 860) {
           await previewRow.click();
+          await expect(mark).toBeFocused();
           await expect(page.locator("output")).toHaveText(
             `Opened thread ${density === "compact" ? "2".repeat(64) : "activity-3"}`,
           );
@@ -181,20 +183,21 @@ for (const density of ["default", "compact"]) {
       await expect(
         page.getByRole("button", { name: /^Open thread/ }),
       ).toHaveCount(0);
-      await hoverRow(page, marks.first(), history);
-      await marks.first().click();
-      await history
-        .getByRole("button", { name: /^Thread by .*: Second thread title/ })
-        .scrollIntoViewIfNeeded();
-      await clickRow(
-        page,
-        history.getByRole("button", {
-          name: /^Thread by .*: Second thread title/,
-        }),
-        history,
-      );
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Enter");
+      const firstTitle = history.getByRole("button", {
+        name: /^Thread by .*: Thread title fixture\./,
+      });
+      const tab =
+        browserName === "webkit" && process.platform === "darwin"
+          ? "Alt+Tab"
+          : "Tab";
+      if (density === "default") await page.keyboard.press(tab);
+      await page.keyboard.press(tab);
+      await expect(firstTitle).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect(
-        page.getByText(`Opened thread ${"2".repeat(64)}`),
+        page.getByText(`Opened thread ${"1".repeat(64)}`),
       ).toBeVisible();
     } finally {
       await server.close();

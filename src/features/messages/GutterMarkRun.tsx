@@ -453,6 +453,12 @@ export function GutterMarkRun({
                 className={styles.previewRow}
                 aria-label={`Open thread: ${title(row)} by ${name(row)}`}
                 onClick={() => {
+                  // Thread navigation remembers the opener for return focus.
+                  root.current
+                    ?.querySelector<HTMLButtonElement>(
+                      `[data-gutter-side="${side}"]`,
+                    )
+                    ?.focus({ preventScroll: true });
                   setPreview(undefined);
                   onOpenThread?.(row.id, row.id);
                 }}
