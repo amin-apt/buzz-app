@@ -448,8 +448,6 @@ export type RevisionSender = (event: Revision) => Promise<Sent>;
 export function ownerSender(
   writer: RelayWriter,
   signal: AbortSignal,
-  /** Called with each signed event before it is first sent. */
-  beforeSend?: (event: RelayEvent) => Promise<void>,
 ): RevisionSender {
   const signed = new WeakMap<Revision, RelayEvent>();
   return async (event) => {
@@ -459,7 +457,6 @@ export function ownerSender(
         { ...event, created_at: Math.floor(Date.now() / 1000) },
         signal,
       );
-      await beforeSend?.(sent);
       signed.set(event, sent);
     }
     const delivery = await deliver(writer, sent, signal);
@@ -673,85 +670,26 @@ export type AttentionMigration = Readonly<{
   skipped: readonly string[];
 }>;
 
-/** What a move writes into a channel its agent isn't in, which nothing reads
- * (Reading attention, Find): each of this device's objects the community
- * lacks or holds differently, and a removal of each record only the
- * community holds whose head this device's own staging wrote (`mine`), so a
- * removal here since comes through. What another writer or an earlier move
- * left there, and every record this device skips, stays. */
+/** What makes `set`, the set of an attention channel the agent is not in
+ * (Turning relay storage on, step 2), this device's set: each local object
+ * the community lacks or holds another value of, and a removal of each
+ * readable record only the community holds, but an Interest a watch here
+ * names. Nothing reads that channel (Reading attention, Find), so this
+ * reverts nothing live. */
 export function stagingWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
-  mine: readonly string[],
-): AttentionEdit[] {
-  const own = new Set(mine);
-  return merged(
-    attention,
-    set,
-    () => true,
-    (slug) => own.has(set.heads[slug]?.id ?? ""),
-  );
-}
-
-/** What finishes this device's switch that stopped after the agent was added
- * to its channel: a three-way merge of `attention` into `set`, from the head
- * of each of this device's slugs read back before the add (`base`). A slug
- * changed or removed here since is written only while the community still
- * holds the head `base` saw or one this device's move wrote (`mine`);
- * another writer's change since wins, and what only the community held then
- * stays. */
-export function resumeWrites(
-  attention: AgentRecord["attention"],
-  set: AttentionSet,
-  base: Readonly<Record<string, string>>,
-  mine: readonly string[],
-): AttentionEdit[] {
-  // A head this device's own resume wrote counts as unchanged too, so a
-  // resume that stops after its writes doesn't take them for another
-  // writer's.
-  const own = new Set(mine);
-  const unchanged = (slug: string) => {
-    const id = set.heads[slug]?.id;
-    return id === base[slug] || (id !== undefined && own.has(id));
-  };
-  return merged(attention, set, unchanged, unchanged);
-}
-
-/** The writes that merge `attention` into `set`: this device's value for
- * each slug that differs where `writes` allows, and a removal of each slug
- * only the community holds where `removes` allows, but an Interest that a
- * watch staying after the move names, readable or skipped (NIP-AP Limits). */
-function merged(
-  attention: AgentRecord["attention"],
-  set: AttentionSet,
-  writes: (slug: string) => boolean,
-  removes: (slug: string) => boolean,
 ): AttentionEdit[] {
   const found = compareAttention(attention, set);
-  const written = found.different.filter(writes);
-  // The set once the writes land: the community's, with this device's value
-  // where it's written, less what's removed.
-  const after = (removed: ReadonlySet<string>) => {
-    const objects: Record<string, AttentionObject> = {};
-    for (const [slug, object] of Object.entries(set.attention))
-      if (!removed.has(slug)) objects[slug] = object;
-    for (const slug of written) {
-      const object = attention[slug];
-      if (object) objects[slug] = object;
-    }
-    return objects;
-  };
-  const removing = new Set(found.extra.filter(removes));
-  // Only an Interest can be named, and keeping one names nothing more.
-  const named = namedInterests(after(removing));
-  for (const { value } of Object.values(set.skipped)) {
-    const id = (value as { interest_id?: unknown } | null)?.interest_id;
-    if (typeof id === "string") named.add(`interest/${id}`);
-  }
-  const removals = [...removing].filter((slug) => !named.has(slug));
-  return ordered(attention, after(new Set(removals)), [
-    ...written,
-    ...removals,
+  const kept = Object.fromEntries(
+    found.kept.flatMap((slug) => {
+      const object = set.attention[slug];
+      return object ? [[slug, object]] : [];
+    }),
+  );
+  return ordered(attention, { ...kept, ...attention }, [
+    ...found.different,
+    ...found.extra.filter((slug) => !found.kept.includes(slug)),
   ]);
 }
 

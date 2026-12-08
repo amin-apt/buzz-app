@@ -350,7 +350,6 @@ import {
   ownerSender,
   pendingSet,
   compareAttention,
-  resumeWrites,
   stagingWrites,
   publishChanges,
   readOnce,
@@ -8422,9 +8421,9 @@ export class AgentsService extends Service implements Agents {
     return "done";
   }
 
-  /** Takes the agent out of its attention channel in this community, if
-   * its owner here made one. The channel and its records stay its owner's;
-   * the agent added again runs nothing from them until it is let back in. */
+  /** Removes what the agent paid attention to in this community and takes
+   * it out of its attention channel, if its owner here made one. The channel
+   * stays its owner's, empty. */
   private async leaveAttention(
     binding: Binding,
     pubkey: string,
@@ -8441,7 +8440,29 @@ export class AgentsService extends Service implements Agents {
     );
     // An archived channel takes no member change, so leaving never waits
     // on one its owner archived.
-    if (!found?.members?.includes(pubkey) || found.archived) return;
+    if (!found || found.archived) return;
+    // Removing the agent is its owner's confirmed choice to drop what it paid
+    // attention to here, records it can't read included, so adding it back
+    // starts it over.
+    const read = binding.session.snapshotRead;
+    const artifacts = binding.session.configArtifactWriter;
+    if (read && artifacts && binding.session.artifactSync) {
+      const set = await readOnce(
+        (filter) => binding.session.artifacts.sync(filter),
+        found.id,
+      );
+      const slugs = [
+        ...Object.keys(set.attention),
+        ...Object.keys(set.skipped),
+      ];
+      if (slugs.length)
+        await publishChanges(
+          { read, send: ownerSender(artifacts, signal) },
+          set,
+          slugs.map((slug) => ({ slug, value: null })),
+        );
+    }
+    if (!found.members?.includes(pubkey)) return;
     const left = await channels.removeMember(found.id, pubkey);
     if (left.status === "confirmed") return;
     // A removal whose answer was lost may still have applied: the roster
@@ -8623,7 +8644,6 @@ export class AgentsService extends Service implements Agents {
           timers: __,
           attentionEnabled: ___,
           attentionStorage: ____,
-          attentionMove: _____,
           ...rest
         } = saved;
         return { ...rest, attention: {} };
@@ -10033,14 +10053,13 @@ export class AgentsService extends Service implements Agents {
     return attentionOf(saved) !== attentionOf(this.storage.get(recordKey(key)));
   }
   /** Moves the agent's attention from this device to its community (NIP-AP
-   * "Turning relay storage on"). While the agent is not in its channel, it
-   * writes this device's objects there, removes only what its own staging
-   * wrote and this device removed since, reads the set back,
-   * adds the agent and switches, keeping what only the community holds. Once
-   * the agent is in it, a move finished: the agent switches to the
-   * community's set, or finishes this device's own switch that stopped after
-   * the add. The result lists what differed. Its timers keep running from
-   * this device's set until the switch. */
+   * "Turning relay storage on"). While the agent is not in its channel,
+   * nothing reads it: the move makes it exactly this device's set, reads it
+   * back, adds the agent and switches. Adding the agent is the one commit
+   * point: once it is in, a move finished, here or on another device, and
+   * the agent switches to the community's set with nothing written. The
+   * result lists what differed. Its timers keep running from this device's
+   * set until the switch. */
   migrateAttention(key: AgentKey): Promise<AttentionMigration> {
     const moving = this.attentionMoving.get(key);
     if (moving) return moving;
@@ -10108,71 +10127,25 @@ export class AgentsService extends Service implements Agents {
     const attention = saved.attention;
     const readSet = () =>
       readOnce((filter) => session.artifacts.sync(filter), channel);
-    // Each staged record's id is saved before it is sent, so a later try
-    // knows which records there its own staging wrote, a lost answer
-    // included.
-    const own = (current: AgentRecord) =>
-      current.attentionMove?.channel === channel
-        ? current.attentionMove
-        : undefined;
-    const staged = async (event: RelayEvent) => {
-      await this.changeNow(key, async (current) => {
-        if (!current || current.attentionStorage === "relay")
-          throw new Error("Its attention was moved meanwhile");
-        if (await this.savedElsewhere(key))
-          throw new Error(
-            "Another Buzz on this device changed its attention; restart Buzz to move it",
-          );
-        const move = own(current);
-        return {
-          ...current,
-          attentionMove: {
-            channel,
-            mine: [...(move?.mine ?? []), event.id],
-            ...(move?.base ? { base: move.base } : {}),
-          },
-        };
-      });
-    };
     const sender = { read, send: ownerSender(artifacts, controller.signal) };
-    const stager = {
-      read,
-      send: ownerSender(artifacts, controller.signal, staged),
-    };
     // The next try writes again; a write's agent-tool advice ("show it
     // again") means nothing to the owner here.
-    const publish = (
-      set: AttentionSet,
-      writes: AttentionEdit[],
-      io: typeof sender = sender,
-    ) =>
-      publishChanges(io, set, writes).catch((error: unknown) => {
+    const publish = (set: AttentionSet, writes: AttentionEdit[]) =>
+      publishChanges(sender, set, writes).catch((error: unknown) => {
         if (error instanceof AttentionError && error.code === "invalid")
           throw error;
         throw new Error(
           error instanceof AttentionError && error.code === "conflict"
-            ? "its community's copy changed during the move; it tries again when its community reconnects or after an edit here"
-            : "a write to its community didn't finish; it tries again when its community reconnects or after an edit here",
+            ? "its community's copy changed during the move"
+            : "a write to its community didn't finish",
         );
       });
-    // This device's switch to this channel that stopped after its add.
-    const base = own(saved)?.base;
     // The set it switches to, read back complete.
     let back = await readSet();
-    if (found.members?.includes(identity.pubkey)) {
-      // The agent is in its channel (step 4). After this device's own add,
-      // its switch finishes, keeping what changed here since unless the
-      // community changed it too. Otherwise a move finished there, from
-      // another device: the community's set counts, this device's
-      // differences are dropped, and nothing is written.
-      const writes = base
-        ? resumeWrites(attention, back, base, own(saved)?.mine ?? [])
-        : [];
-      if (writes.length) {
-        await publish(back, writes, stager);
-        back = await readSet();
-      }
-    } else {
+    // The agent is in its channel: the add is the move's one commit point
+    // (Turning relay storage on, step 4), so a move finished, here or on
+    // another device. The community's set counts and nothing is written.
+    if (!found.members?.includes(identity.pubkey)) {
       // Moving this device's set would lose a record here it can't read.
       const unreadable = Object.keys(saved.skipped ?? {});
       if (unreadable.length)
@@ -10180,47 +10153,22 @@ export class AgentsService extends Service implements Agents {
           `Fix or remove its unreadable attention first: ${unreadable.join(", ")}`,
         );
       // Nothing reads a channel its agent is not in (Reading attention,
-      // Find), so the move writes this device's objects over whatever an
-      // earlier try or another device left there. It removes only what its
-      // own staging wrote: what else only the community holds stays, and the
-      // switch keeps it.
-      const writes = stagingWrites(attention, back, own(saved)?.mine ?? []);
+      // Find), so it is staging: the move makes it exactly this device's
+      // set, whatever an earlier try or another device left there. Only a
+      // record it can't read, which only its owner may remove, stops it.
+      if (Object.keys(back.skipped).length)
+        throw new Error(
+          `Its attention channel holds records this app can't read: ${Object.keys(back.skipped).join(", ")}`,
+        );
+      const writes = stagingWrites(attention, back);
       if (writes.length) {
-        await publish(back, writes, stager);
+        await publish(back, writes);
         back = await readSet();
       }
       // Another writer changed the set meanwhile: nothing switches, and the
       // next try writes it again.
-      if (compareAttention(attention, back).different.length)
-        throw new Error(
-          "its community's copy changed during the move; it tries again when its community reconnects or after an edit here",
-        );
-      // Saved before the add, so a switch that stops after it finishes from
-      // the set read back now.
-      await this.changeNow(key, async (current) => {
-        if (!current || current.attentionStorage === "relay")
-          throw new Error("Its attention was moved meanwhile");
-        if (await this.savedElsewhere(key))
-          throw new Error(
-            "Another Buzz on this device changed its attention; restart Buzz to move it",
-          );
-        const heads = headIds(back);
-        const mine = own(current)?.mine;
-        return {
-          ...current,
-          attentionMove: {
-            channel,
-            ...(mine ? { mine } : {}),
-            // This device's slugs only: what only the community holds isn't
-            // this device's to remove when the switch finishes.
-            base: Object.fromEntries(
-              Object.keys(attention).flatMap((slug) =>
-                heads[slug] ? [[slug, heads[slug]]] : [],
-              ),
-            ),
-          },
-        };
-      });
+      if (!compareAttention(attention, back).migrated)
+        throw new Error("its community's copy changed during the move");
       // Only now, with the set written and read back, may the agent read it
       // (Turning relay storage on, step 4).
       const added = await channels.addMember(
@@ -10244,7 +10192,7 @@ export class AgentsService extends Service implements Agents {
         throw new Error(
           added.status === "uncertain"
             ? "Buzz couldn't confirm the agent joined its attention channel; it tries again after Buzz restarts"
-            : "The agent is not in its attention channel yet; it tries again when its community reconnects or after an edit here",
+            : "The agent is not in its attention channel yet",
         );
     }
     // What the switch keeps from the community and drops from here.
@@ -10269,8 +10217,7 @@ export class AgentsService extends Service implements Agents {
       // sync, so nothing is held or dropped across the switch.
       this.attentionVerified.set(key, back);
       this.attentionMoved.set(key, headIds(back));
-      const { attentionMove: _, ...rest } = mirrored(current, back);
-      return { ...rest, attentionStorage: "relay" };
+      return { ...mirrored(current, back), attentionStorage: "relay" };
     });
     return result;
   }
