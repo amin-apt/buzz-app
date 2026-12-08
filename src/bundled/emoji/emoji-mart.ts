@@ -58,7 +58,10 @@ const martComponent = (picker: HTMLElement) =>
       component?: {
         nextStateTimer?: ReturnType<typeof setTimeout>;
         register?: () => void;
-        setState?: (state: Record<string, unknown>) => void;
+        setState?: (
+          state: Record<string, unknown>,
+          callback?: () => void,
+        ) => void;
       };
     }
   ).component;
@@ -1138,20 +1141,32 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
             });
           }
           (picker as { disconnected?: boolean }).disconnected = false;
+          const menuRoot = root?.querySelector<HTMLElement>("#root");
+          for (const name of toneOptions) menuRoot?.style.removeProperty(name);
           nextHost.appendChild(picker);
           const component = martComponent(picker);
           component?.register?.();
-          component?.setState?.({
-            pos: [-1, -1],
-            keyboard: false,
-            showSkins: null,
-            tempSkin: null,
-          });
           const scroll = root?.querySelector<HTMLElement>(".scroll");
           if (scroll && scroll.scrollTop !== 0) scroll.scrollTop = 0;
           focusSearch();
-          reconnectSkinTone?.();
           if (handlers.autoFocus) inp?.focus();
+          if (component?.setState) {
+            component.setState(
+              {
+                pos: [-1, -1],
+                keyboard: false,
+                showSkins: null,
+                tempSkin: null,
+              },
+              () => {
+                if (!handlers.disposed && lease === nextLease) {
+                  reconnectSkinTone?.();
+                }
+              },
+            );
+          } else {
+            reconnectSkinTone?.();
+          }
           active = dismiss;
           return () => detachLease(nextLease);
         },

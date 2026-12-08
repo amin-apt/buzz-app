@@ -521,8 +521,10 @@ it("re-observes skin tone, resets keyboard pos, and isolates stale leases on war
     );
     expect(selectB).not.toHaveBeenCalled();
 
-    // Skin-tone observer was reconnected on warm reattach.
-    expect(skinToneChangeB).toHaveBeenLastCalledWith(1, false);
+    // Skin-tone observer was reconnected after Mart's setState reset.
+    await vi.waitFor(() =>
+      expect(skinToneChangeB).toHaveBeenLastCalledWith(1, false),
+    );
     firstPicker.source.setAttribute("aria-selected", "true");
     await vi.waitFor(() =>
       expect(skinToneChangeB).toHaveBeenLastCalledWith(1, true),
@@ -531,6 +533,86 @@ it("re-observes skin tone, resets keyboard pos, and isolates stale leases on war
     await vi.waitFor(() =>
       expect(skinToneChangeB).toHaveBeenLastCalledWith(1, false),
     );
+  } finally {
+    disposeB();
+  }
+});
+
+it("clears skin-tone prompt overrides and keeps search focus when detached with the tone menu open", async () => {
+  stubObservers();
+  const hostA = document.body.appendChild(document.createElement("div"));
+  const hostB = document.body.appendChild(document.createElement("div"));
+  const skinToneChangeB = vi.fn();
+
+  const disposeA = mountEmojiMart({
+    host: hostA,
+    autoFocus: true,
+    preview: true,
+    scope: "warm-tone-prompt",
+    perLine: 8,
+    emojiSize: 24,
+    emojiButtonSize: 36,
+    search: "",
+    searchSelection: { current: undefined },
+    searchChange() {},
+    entries: [],
+    media: (url) => url,
+    select() {},
+    close() {},
+  });
+  const first = await vi.waitFor(() => {
+    const picker = hostA.querySelector("em-emoji-picker");
+    const menuRoot = picker?.shadowRoot?.querySelector<HTMLElement>("#root");
+    const source = picker?.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".buzz-skin-tone-source button",
+    );
+    const input = picker?.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    );
+    if (!picker || !menuRoot || !source || !input)
+      throw new Error("Picker has not rendered");
+    return { picker, menuRoot, source, input };
+  });
+
+  // Simulate dismissing while a first-pick skin-tone prompt is open.
+  first.menuRoot.style.setProperty("--buzz-tone-1", '"👋"');
+  first.source.click();
+  await vi.waitFor(() => expect(first.source).toHaveAttribute("aria-selected"));
+  disposeA();
+
+  const slotHost = document.createElement("div");
+  slotHost.slot = SKIN_TONE_SLOT;
+  const slotButton = document.createElement("button");
+  slotHost.appendChild(slotButton);
+
+  const disposeB = mountEmojiMart({
+    host: hostB,
+    autoFocus: true,
+    preview: true,
+    scope: "warm-tone-prompt",
+    perLine: 8,
+    emojiSize: 24,
+    emojiButtonSize: 36,
+    search: "",
+    searchSelection: { current: undefined },
+    searchChange() {},
+    entries: [],
+    media: (url) => url,
+    select() {},
+    close() {},
+    skinToneChange: skinToneChangeB,
+  });
+  try {
+    expect(hostB.querySelector("em-emoji-picker")).toBe(first.picker);
+    first.picker.appendChild(slotHost);
+    await vi.waitFor(() => {
+      expect(first.source).not.toHaveAttribute("aria-selected");
+      expect(skinToneChangeB).toHaveBeenLastCalledWith(1, false);
+    });
+    expect(first.menuRoot.style.getPropertyValue("--buzz-tone-1")).toBe("");
+    // Focus must stay on the search input rather than moving to the tone button.
+    expect(first.picker.shadowRoot?.activeElement).toBe(first.input);
+    expect(document.activeElement).not.toBe(slotButton);
   } finally {
     disposeB();
   }
