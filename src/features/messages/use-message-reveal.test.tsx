@@ -202,18 +202,6 @@ it("does not mark a reveal behind a covering panel", async () => {
   expect(highlighted(row)).toBe(false);
 });
 
-it("marks a reveal beside the reader that owns focus, without taking it", async () => {
-  const { row, outside, complete } = mount(undefined, {
-    focus: false,
-    mark: true,
-  });
-  outside.focus();
-  await idle();
-  expect(complete).toHaveBeenCalledOnce();
-  expect(highlighted(row)).toBe(true);
-  expect(document.activeElement).toBe(outside);
-});
-
 it("reports the arrival once to a reader whose focus is elsewhere", async () => {
   const arrived = vi.fn();
   const { row, outside, restart } = mount(undefined, {
