@@ -49,11 +49,21 @@ client signs a new proof for every attempt, including retries.
 
 Plugin forwarding with a bound session allows only `GET /v1/auth/me`, the Nostr
 identity `current`, `challenge`, `verify` and `delete` operations, and backup
-`status`. Other features that need a bearer session are not available with a
-bound session: hosted browser integration, Decisions and voice transcription.
+`status`, with no Apps request and no upload. Everything else a bearer session
+can reach is not available with a bound session:
+
+- hosted browser integration;
+- Decisions and voice transcription;
+- Communities management (list, create, archive, unarchive, transfer, and the
+  name check);
+- Known Communities;
+- Remote Agents;
+- the Apps control plane (apps list, plan, deploy and contract).
+
 Each refuses with a "not available with device-bound sign-in" message, not a
 request to sign in again, because signing in again would only make another
-bound session.
+bound session. Decisions, voice and the hosted browser say so in their own
+screens; the other surfaces show the refusal as their request error.
 
 ## Errors the client handles
 
@@ -82,6 +92,9 @@ bound session.
   stops before it saves the record, or the OS cannot delete a key, an unused key
   can stay in the Keychain. There is no startup sweep, because it could delete a
   key that another copy of the app is using to sign in.
+- **Sign out of Buzz** also deletes the stored bound record's device key, and
+  the boot-time wipe does the same for a record it removes. A key whose record
+  is gone for another reason is the unused key described above.
 
 ## Enablement precondition
 
