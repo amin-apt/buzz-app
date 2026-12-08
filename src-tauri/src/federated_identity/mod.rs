@@ -964,11 +964,7 @@ impl FederatedIdentity {
     /// the record and saved why it ended. The list stays as it is when it
     /// can't be read. Whether it changed; the caller publishes.
     fn reload_endings(&self, state: &mut State) -> bool {
-        let saved = endings::saved(self.0.endings.as_deref());
-        Self::show_endings(state, saved)
-    }
-    fn show_endings(state: &mut State, saved: Option<Vec<endings::Ending>>) -> bool {
-        let Some(saved) = saved else {
+        let Some(saved) = endings::saved(self.0.endings.as_deref()) else {
             return false;
         };
         let shown = endings::with_unsaved(saved, &state.snapshot.endings);
@@ -985,10 +981,12 @@ impl FederatedIdentity {
         self.refresh_endings();
         self.restore().await
     }
+    /// Reads the list in the state lock, as `reload_endings` does, so an
+    /// entry this copy notes meanwhile isn't compared with a list read
+    /// before it was saved.
     fn refresh_endings(&self) {
-        let saved = endings::saved(self.0.endings.as_deref());
         let mut state = self.state();
-        if Self::show_endings(&mut state, saved) {
+        if self.reload_endings(&mut state) {
             self.publish(&state);
         }
     }
