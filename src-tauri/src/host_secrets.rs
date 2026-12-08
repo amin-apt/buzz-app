@@ -1122,7 +1122,7 @@ impl HostSecrets {
     fn permit(&self) -> Result<Permit, String> {
         self.0
             .workers
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
                 (running < WORKERS).then_some(running + 1)
             })
             .map_err(|_| BUSY.to_owned())?;
