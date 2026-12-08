@@ -9914,8 +9914,8 @@ export class AgentsService extends Service implements Agents {
   /** Moves the agent's attention from this device to its community, once
    * per binding for each agent this copy holds, after startup, while
    * Attention is shown (NIP-AP "Turning relay storage on"). A move that
-   * fails leaves it here and shows why; a change to its attention here tries
-   * again. */
+   * fails leaves it here and logs why; a change to its attention here, a
+   * reconnect or a restart tries again. */
   private moveAttention(running: readonly Agent[]) {
     if (!(this.ctx.pluginStatus.settled?.() ?? true)) return;
     if (!this.attentionShown()) return;
@@ -10034,7 +10034,8 @@ export class AgentsService extends Service implements Agents {
   }
   /** Moves the agent's attention from this device to its community (NIP-AP
    * "Turning relay storage on"). While the agent is not in its channel, it
-   * writes this device's objects there, removes nothing, reads the set back,
+   * writes this device's objects there, removes only what its own staging
+   * wrote and this device removed since, reads the set back,
    * adds the agent and switches, keeping what only the community holds. Once
    * the agent is in it, a move finished: the agent switches to the
    * community's set, or finishes this device's own switch that stopped after
@@ -10118,6 +10119,10 @@ export class AgentsService extends Service implements Agents {
       await this.changeNow(key, async (current) => {
         if (!current || current.attentionStorage === "relay")
           throw new Error("Its attention was moved meanwhile");
+        if (await this.savedElsewhere(key))
+          throw new Error(
+            "Another Buzz on this device changed its attention; restart Buzz to move it",
+          );
         const move = own(current);
         return {
           ...current,
@@ -10160,9 +10165,11 @@ export class AgentsService extends Service implements Agents {
       // community changed it too. Otherwise a move finished there, from
       // another device: the community's set counts, this device's
       // differences are dropped, and nothing is written.
-      const writes = base ? resumeWrites(attention, back, base) : [];
+      const writes = base
+        ? resumeWrites(attention, back, base, own(saved)?.mine ?? [])
+        : [];
       if (writes.length) {
-        await publish(back, writes);
+        await publish(back, writes, stager);
         back = await readSet();
       }
     } else {

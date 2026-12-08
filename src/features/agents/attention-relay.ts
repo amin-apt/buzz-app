@@ -697,17 +697,24 @@ export function stagingWrites(
  * to its channel: a three-way merge of `attention` into `set`, from the head
  * of each of this device's slugs read back before the add (`base`). A slug
  * changed or removed here since is written only while the community still
- * holds the head `base` saw; another writer's change since wins, and what
- * only the community held then stays. */
+ * holds the head `base` saw or one this device's move wrote (`mine`);
+ * another writer's change since wins, and what only the community held then
+ * stays. */
 export function resumeWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
   base: Readonly<Record<string, string>>,
+  mine: readonly string[],
 ): AttentionEdit[] {
-  const unchanged = (slug: string) => set.heads[slug]?.id === base[slug];
-  return merged(attention, set, unchanged, (slug) =>
-    slug in base ? unchanged(slug) : false,
-  );
+  // A head this device's own resume wrote counts as unchanged too, so a
+  // resume that stops after its writes doesn't take them for another
+  // writer's.
+  const own = new Set(mine);
+  const unchanged = (slug: string) => {
+    const id = set.heads[slug]?.id;
+    return id === base[slug] || (id !== undefined && own.has(id));
+  };
+  return merged(attention, set, unchanged, unchanged);
 }
 
 /** The writes that merge `attention` into `set`: this device's value for

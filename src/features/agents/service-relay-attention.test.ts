@@ -1747,6 +1747,32 @@ it("moves nothing from a copy whose record another copy on this device saved sin
   expect(f.changes()).toEqual([]);
 });
 
+it("stages nothing once another copy on this device saves a removal during the move", async () => {
+  const { disk, open } = sharedFiles();
+  const f = await relayAttentionSetup({
+    device: deviceHere(),
+    storage: open() as AgentStore,
+  });
+  // After the move's first check: another copy removes it all.
+  const key = `buzz.agent.v1:${bot}`;
+  const artifacts = f.session.artifacts as unknown as {
+    sync: (...args: unknown[]) => unknown;
+  };
+  const sync = artifacts.sync.bind(artifacts);
+  artifacts.sync = (...args: unknown[]) => {
+    artifacts.sync = sync;
+    disk.set(
+      key,
+      JSON.stringify({ ...JSON.parse(disk.get(key) ?? "{}"), attention: {} }),
+    );
+    return sync(...args);
+  };
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow();
+  // Nothing sent, and the other copy's removal isn't written over.
+  expect(f.ownerWrites).toHaveLength(0);
+  expect(JSON.parse(disk.get(key) ?? "{}").attention).toEqual({});
+});
+
 it("leaves attention here, quietly, where the community can't store it", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   for (const options of [{ noSync: true }, { maxEvents: 499 }]) {
@@ -2122,6 +2148,59 @@ it("finishes a switch that stopped after its add, keeping edits made here since"
   expect(f.service.find(bot)?.skipped?.["watch/unread"]).toBeDefined();
   // What only the community held at staging isn't removed.
   expect(attention?.["interest/theirs"]).toBeDefined();
+});
+
+it("keeps a removal here after a resumed switch stopped past its own write", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  // The add is confirmed, but the roster Find reads does not show the agent.
+  const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
+  const real = find.getMockImplementation() as (
+    ...args: unknown[]
+  ) => Promise<{ members: readonly string[] }[]>;
+  find.mockImplementation(async (...args: unknown[]) =>
+    (await real(...args)).map((channel) => ({
+      ...channel,
+      members: channel.members.filter((key) => key !== bot),
+    })),
+  );
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+    "The agent is not in its attention channel yet",
+  );
+  find.mockImplementation(real);
+  // Edited here; the resume writes it, then its read-back fails.
+  await f.service.save(bot, {
+    attention: {
+      "interest/default": { type: "interest", instructions: "Edited." },
+    },
+  });
+  const artifacts = f.session.artifacts as unknown as {
+    sync: (...args: unknown[]) => unknown;
+  };
+  const sync = artifacts.sync.bind(artifacts);
+  let wrote = false;
+  afterFirstWrite(f, async () => {
+    wrote = true;
+  });
+  artifacts.sync = (...args: unknown[]) => {
+    if (wrote) {
+      wrote = false;
+      artifacts.sync = sync;
+      throw new Error("connection lost");
+    }
+    return sync(...args);
+  };
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+    "connection lost",
+  );
+  expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
+  // Removed here since: its own resume's write is no other writer's change.
+  await f.service.save(bot, { attention: { "interest/default": null } });
+  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+    migrated: true,
+  });
+  expect(f.service.find(bot)?.attentionStorage).toBe("relay");
+  expect(f.service.find(bot)?.attention["interest/default"]).toBeUndefined();
 });
 
 it("a repeated move of an agent already moved leaves its channel's roster alone", async () => {
