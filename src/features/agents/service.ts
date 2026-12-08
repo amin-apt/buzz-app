@@ -8645,6 +8645,7 @@ export class AgentsService extends Service implements Agents {
           timers: __,
           attentionEnabled: ___,
           attentionStorage: ____,
+          attentionJoining: _____,
           ...rest
         } = saved;
         return { ...rest, attention: {} };
@@ -10056,10 +10057,10 @@ export class AgentsService extends Service implements Agents {
   /** Moves the agent's attention from this device to its community (NIP-AP
    * "Turning relay storage on"). While the agent is not in its channel,
    * nothing reads it: the move makes it exactly this device's set, reads it
-   * back, saves that it is adding the agent there, adds it and switches. A
-   * try that finds that saved channel finishes this device's own move, edits
-   * made here since included. With none saved, an agent already in its
-   * channel was moved by another device: it switches to the community's set
+   * back, saves what it staged, adds the agent and switches. A try that
+   * finds the channel still holding exactly what it saved finishes this
+   * device's own move, edits made here since included. Otherwise an agent
+   * already in its channel was moved by another device: it switches to the community's set
    * with nothing written. The result lists what differed. Its timers keep
    * running from this device's set until the switch. */
   migrateAttention(key: AgentKey): Promise<AttentionMigration> {
@@ -10144,10 +10145,15 @@ export class AgentsService extends Service implements Agents {
       });
     // The set it switches to, read back complete.
     let back = await readSet();
-    // This device saved, before its own add, that the channel is still its
-    // staging: a move that stopped after that add finishes from here, edits
-    // made since included.
-    const joining = saved.attentionJoining === channel;
+    // This device saved, before its own add, what it staged there. While
+    // the channel still holds exactly that, nobody else wrote since, so it is
+    // still this device's staging: a move that stopped after that add
+    // finishes from here, edits made since included. Anything else written
+    // there means another device moved it.
+    const joining =
+      saved.attentionJoining?.channel === channel &&
+      JSON.stringify(canonical(saved.attentionJoining.heads)) ===
+        JSON.stringify(canonical(headIds(back)));
     // Otherwise the agent being in its channel means a move finished on
     // another device (Turning relay storage on, step 4): the community's set
     // counts and nothing is written.
@@ -10175,23 +10181,25 @@ export class AgentsService extends Service implements Agents {
       // next try writes it again.
       if (!compareAttention(attention, back).migrated)
         throw new Error("its community's copy changed during the move");
-      // Saved before the add, so a stop after it still knows the channel is
-      // this device's to finish.
-      if (!joining)
-        await this.changeNow(key, async (current) => {
-          if (!current) throw new Error("No such agent on this device");
-          if (current.attentionStorage === "relay") return current;
-          if (
-            JSON.stringify(canonical(current.attention)) !==
-            JSON.stringify(canonical(attention))
-          )
-            throw new ChangedHere("Its attention changed here during the move");
-          if (await this.savedElsewhere(key))
-            throw new Error(
-              "Another Buzz on this device changed its attention; restart Buzz to move it",
-            );
-          return { ...current, attentionJoining: channel };
-        });
+      // Saved before the add, and again after each restage, so a stop after
+      // it still knows the channel holds this device's staging.
+      await this.changeNow(key, async (current) => {
+        if (!current) throw new Error("No such agent on this device");
+        if (current.attentionStorage === "relay") return current;
+        if (
+          JSON.stringify(canonical(current.attention)) !==
+          JSON.stringify(canonical(attention))
+        )
+          throw new ChangedHere("Its attention changed here during the move");
+        if (await this.savedElsewhere(key))
+          throw new Error(
+            "Another Buzz on this device changed its attention; restart Buzz to move it",
+          );
+        return {
+          ...current,
+          attentionJoining: { channel, heads: headIds(back) },
+        };
+      });
       // Only now, with the set written and read back, may the agent read it
       // (Turning relay storage on, step 4).
       const added = found.members?.includes(identity.pubkey)

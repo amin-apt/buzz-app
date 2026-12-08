@@ -2030,6 +2030,43 @@ it("finishes this device's own move that stopped after its add, keeping an edit 
   expect(f.live()).toHaveLength(1);
 });
 
+it("adopts another device's finished move over this device's stopped one, writing nothing", async () => {
+  const f = await relayAttentionSetup({ device: deviceHere() });
+  // The add lands, but the roster Find reads does not show the agent.
+  const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
+  const real = find.getMockImplementation() as (
+    ...args: unknown[]
+  ) => Promise<{ members: readonly string[] }[]>;
+  find.mockImplementation(async (...args: unknown[]) =>
+    (await real(...args)).map((channel) => ({
+      ...channel,
+      members: channel.members.filter((key) => key !== bot),
+    })),
+  );
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+    "The agent is not in its attention channel yet",
+  );
+  find.mockImplementation(real);
+  // Another device finishes the move and someone edits there.
+  await f.seed("interest/default", {
+    type: "interest",
+    instructions: "Theirs.",
+  });
+  await f.seed("interest/theirs", { type: "interest", instructions: "Only." });
+  const before = f.ownerWrites.length;
+  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+    migrated: true,
+  });
+  expect(f.ownerWrites).toHaveLength(before);
+  const moved = f.service.find(bot);
+  expect(moved?.attentionStorage).toBe("relay");
+  expect(moved?.attention["interest/default"]?.value).toMatchObject({
+    instructions: "Theirs.",
+  });
+  expect(moved?.attention["interest/theirs"]).toBeDefined();
+  expect(f.live()).toHaveLength(2);
+});
+
 it("a repeated move of an agent already moved leaves its channel's roster alone", async () => {
   const f = await relayAttentionSetup({ device: deviceHere() });
   await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({

@@ -186,11 +186,16 @@ export type AgentRecord = Readonly<{
   /** Where its attention is stored: absent for this record, "relay" for its
    * attention channel, whose set `attention` and `skipped` then mirror. */
   attentionStorage?: "relay";
-  /** The attention channel this device is about to add the agent to, saved
-   * before the add and cleared by the switch: until then that channel is
-   * still this device's staging, so a move that stops after the add keeps
-   * the edits made here since. */
-  attentionJoining?: string;
+  /** The attention channel this device is adding the agent to, with the
+   * head of each record it staged and read back there, saved before the add
+   * and cleared by the switch. While the channel still holds exactly those
+   * heads, it is still this device's staging, so a move that stops after the
+   * add keeps the edits made here since. */
+  attentionJoining?: AttentionJoining;
+}>;
+export type AttentionJoining = Readonly<{
+  channel: string;
+  heads: Readonly<Record<string, string>>;
 }>;
 type Stored = { version: 1; agents: Record<string, AgentRecord> };
 
@@ -423,11 +428,24 @@ function readRecord(
     ...(record.attentionEnabled === true ? { attentionEnabled: true } : {}),
     ...(record.attentionStorage === "relay"
       ? { attentionStorage: "relay" as const }
-      : typeof record.attentionJoining === "string"
+      : isAttentionJoining(record.attentionJoining)
         ? { attentionJoining: record.attentionJoining }
         : {}),
   };
 }
+
+const isAttentionJoining = (value: unknown): value is AttentionJoining => {
+  const joining = value as Partial<AttentionJoining> | null | undefined;
+  return (
+    !!joining &&
+    typeof joining === "object" &&
+    typeof joining.channel === "string" &&
+    !!joining.heads &&
+    typeof joining.heads === "object" &&
+    !Array.isArray(joining.heads) &&
+    Object.values(joining.heads).every((head) => typeof head === "string")
+  );
+};
 
 /** Moves records from the old value that held every agent into one key per
  * agent, then removes it. Only that move writes many records at once: after
