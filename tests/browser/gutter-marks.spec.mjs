@@ -49,6 +49,7 @@ for (const density of ["default", "compact"]) {
     });
     await server.listen();
     try {
+      if (density === "compact") await page.clock.install();
       await page.setViewportSize({ width: 860, height: 700 });
       await page.goto(
         `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/activity-groups.html?thread-title&gutter`,
@@ -151,12 +152,25 @@ for (const density of ["default", "compact"]) {
         await expect(mark).toHaveAttribute("aria-expanded", "false");
         await expect(mark).toBeFocused();
         await expect(mark).toBeInViewport({ ratio: 1 });
+        // Let the hover rest expire with the pointer still on the mark.
+        if (density === "compact") await page.clock.runFor(300);
         await expect(
           page.getByRole("button", { name: /^Open thread/ }),
         ).toHaveCount(0);
         await page.screenshot({
           path: testInfo.outputPath(`gutter-${density}-${width}.png`),
         });
+        if (density === "compact" && width === 420) {
+          await page.mouse.move(0, 0);
+          await hoverRow(page, mark, history);
+          await expect(previewRows).toHaveCount(3);
+          await mark.click();
+          // Leave the cursor over the mark while closing the tray by keyboard.
+          await mark.press("Escape");
+          await expect(mark).toHaveAttribute("aria-expanded", "false");
+          await page.clock.runFor(300);
+          await expect(previewRows).toHaveCount(0);
+        }
       }
       if (density === "default") {
         await marks.first().click({ modifiers: ["Meta"] });

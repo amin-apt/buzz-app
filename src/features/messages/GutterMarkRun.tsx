@@ -54,6 +54,7 @@ function textEdge(row: HTMLElement, last: boolean) {
 
 type Gap = { before: number; after: number; left: number; right: number };
 const emptyGap: Gap = { before: 0, after: 0, left: 0, right: 0 };
+type PointerPosition = { clientX: number; clientY: number };
 
 export function GutterMarkRun({
   rows,
@@ -91,6 +92,7 @@ export function GutterMarkRun({
   const appliedGap = useRef(emptyGap);
   const refreshGap = useRef<() => boolean>(() => true);
   const [preview, setPreview] = useState<string>();
+  const dismissedHover = useRef<AbortController | undefined>(undefined);
   const trayId = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const focusAfterCollapse = useRef(false);
@@ -126,6 +128,14 @@ export function GutterMarkRun({
         },
       ].filter((group) => group.rows.length);
   const sides = groups.map((group) => group.side).join(",");
+  useLayoutEffect(
+    () => () => {
+      dismissedHover.current?.abort();
+      dismissedHover.current = undefined;
+    },
+    [],
+  );
+
   useLayoutEffect(() => {
     const node = root.current;
     const list = node?.closest("ol");
@@ -337,7 +347,25 @@ export function GutterMarkRun({
       cancelAnimationFrame(frame);
     };
   });
-  const collapse = () => {
+  const collapse = (clickedAt?: PointerPosition) => {
+    if (root.current) {
+      // Shrinking the tray can move the seam under a resting pointer.
+      const clientX = clickedAt?.clientX;
+      const clientY = clickedAt?.clientY;
+      dismissedHover.current?.abort();
+      const untilMove = new AbortController();
+      dismissedHover.current = untilMove;
+      root.current.ownerDocument.addEventListener(
+        "pointermove",
+        (pointer) => {
+          if (pointer.clientX === clientX && pointer.clientY === clientY)
+            return;
+          untilMove.abort();
+          dismissedHover.current = undefined;
+        },
+        { capture: true, passive: true, signal: untilMove.signal },
+      );
+    }
     focusAfterCollapse.current = true;
     setPreview(undefined);
     onToggle();
@@ -389,8 +417,12 @@ export function GutterMarkRun({
             side={side === "left" ? "right" : "left"}
             align="start"
             open={!expanded && preview === side}
-            onOpenChange={(open) => {
-              setPreview(open && !expanded ? side : undefined);
+            onOpenChange={(open, details) => {
+              if (open && (expanded || dismissedHover.current)) {
+                details.cancel();
+                return;
+              }
+              setPreview(open ? side : undefined);
             }}
             trigger={
               <SurfaceButton
@@ -418,7 +450,7 @@ export function GutterMarkRun({
                     return;
                   }
                   if (expanded) {
-                    collapse();
+                    collapse(event.detail > 0 ? event : undefined);
                     return;
                   }
                   setPreview(undefined);
