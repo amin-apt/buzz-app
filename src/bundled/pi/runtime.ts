@@ -641,6 +641,8 @@ export class PiRuntime {
         starts,
       );
     } finally {
+      // A failed conversation ends the read early; stop the rest with it.
+      read.abort(new Error("The usage read ended"));
       reads.delete(read);
       if (!reads.size && this.reading.get(agent) === reads)
         this.reading.delete(agent);
