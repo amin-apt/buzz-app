@@ -214,8 +214,13 @@ tool callback, pass the provided operation proof and original arguments to
 `records.forTool(proof, args)`. The host checks the tool's existing protection
 and binds access to the plugin ID, signed-in owner, running agent and community.
 The owner-facing plugin UI can use `records.readOwner(agentKey, id, signal)`
-for the agent in the selected community. Desktop plugins run with the app's
-renderer privileges. Scope checks apply to calls through this API.
+for the agent in the selected community.
+
+Desktop plugins share the app's renderer privileges. The supported API scopes
+each call to its plugin, while the native command trusts the renderer to name
+that plugin. An installed plugin that bypasses the API can reach another
+plugin's records for the same owner and agent. Install only plugins you trust
+with this data.
 
 - `read(id)` returns `{ value, version }` for the current readable record, or
   `undefined` when no current record is visible. IDs are nonempty text up to

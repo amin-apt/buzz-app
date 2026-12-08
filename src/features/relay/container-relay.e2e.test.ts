@@ -434,7 +434,7 @@ it.skipIf(!relayUrl)(
       );
     try {
       let loseAcknowledgment = false;
-      const records = relayPluginRecords({
+      const storage = {
         session: {
           ...session,
           configArtifactWriter: {
@@ -451,11 +451,45 @@ it.skipIf(!relayUrl)(
         community: relayUrl ?? "",
         signal: new AbortController().signal,
         check() {},
-      });
+      } satisfies Parameters<typeof relayPluginRecords>[0];
+      const records = relayPluginRecords(storage);
       const id = "example-record";
       const initial = await records.prepare(id, null, "initial value");
-      const first = await records.commit(id, initial);
-      assert(first.status === "committed");
+      const secondHome = await session.channelCreation.create({
+        name: "Private plugin data",
+        visibility: "private",
+        system: true,
+        labels: [label],
+      });
+      const secondDevice = relayPluginRecords({
+        ...storage,
+        session: {
+          ...storage.session,
+          channels: {
+            ...session.channels,
+            async findLabeled(query, options) {
+              const found = await session.channels.findLabeled?.(
+                query,
+                options,
+              );
+              return found?.filter(({ id }) => id === secondHome) ?? [];
+            },
+          },
+        },
+      });
+      const alternate = await secondDevice.prepare(id, null, "alternate value");
+      expect(JSON.parse(alternate).tags).toContainEqual(["h", secondHome]);
+      expect(JSON.parse(initial).tags).not.toContainEqual(["h", secondHome]);
+      const creates = await Promise.all([
+        records.commit(id, initial),
+        secondDevice.commit(id, alternate),
+      ]);
+      expect(creates.map(({ status }) => status).sort()).toEqual([
+        "committed",
+        "conflict",
+      ]);
+      const first = await records.read(id);
+      assert.exists(first);
       const [left, right] = await Promise.all([
         records.prepare(id, first.version, "left value"),
         records.prepare(id, first.version, "right value"),
