@@ -303,7 +303,8 @@ test("Stop in a message's activity ends its local work quietly", async ({
     .boundingBox();
   const point = { x: dots.x + dots.width / 2, y: dots.y + dots.height / 2 };
   await page.mouse.move(point.x, point.y);
-  await expect(stop).toHaveCSS("opacity", "1");
+  await expect(stop.locator("..")).toHaveCSS("opacity", "1");
+  await expect(stop).toHaveCSS("pointer-events", "auto");
   expect(
     await activity.evaluate(
       (trigger, { x, y }) => trigger.contains(document.elementFromPoint(x, y)),
