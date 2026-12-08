@@ -10107,11 +10107,41 @@ export class AgentsService extends Service implements Agents {
     const attention = saved.attention;
     const readSet = () =>
       readOnce((filter) => session.artifacts.sync(filter), channel);
+    // Each staged record's id is saved before it is sent, so a later try
+    // knows which records there its own staging wrote, a lost answer
+    // included.
+    const own = (current: AgentRecord) =>
+      current.attentionMove?.channel === channel
+        ? current.attentionMove
+        : undefined;
+    const staged = async (event: RelayEvent) => {
+      await this.changeNow(key, async (current) => {
+        if (!current || current.attentionStorage === "relay")
+          throw new Error("Its attention was moved meanwhile");
+        const move = own(current);
+        return {
+          ...current,
+          attentionMove: {
+            channel,
+            mine: [...(move?.mine ?? []), event.id],
+            ...(move?.base ? { base: move.base } : {}),
+          },
+        };
+      });
+    };
     const sender = { read, send: ownerSender(artifacts, controller.signal) };
+    const stager = {
+      read,
+      send: ownerSender(artifacts, controller.signal, staged),
+    };
     // The next try writes again; a write's agent-tool advice ("show it
     // again") means nothing to the owner here.
-    const publish = (set: AttentionSet, writes: AttentionEdit[]) =>
-      publishChanges(sender, set, writes).catch((error: unknown) => {
+    const publish = (
+      set: AttentionSet,
+      writes: AttentionEdit[],
+      io: typeof sender = sender,
+    ) =>
+      publishChanges(io, set, writes).catch((error: unknown) => {
         if (error instanceof AttentionError && error.code === "invalid")
           throw error;
         throw new Error(
@@ -10121,10 +10151,7 @@ export class AgentsService extends Service implements Agents {
         );
       });
     // This device's switch to this channel that stopped after its add.
-    const pending =
-      saved.attentionMove?.channel === channel
-        ? saved.attentionMove
-        : undefined;
+    const base = own(saved)?.base;
     // The set it switches to, read back complete.
     let back = await readSet();
     if (found.members?.includes(identity.pubkey)) {
@@ -10133,7 +10160,7 @@ export class AgentsService extends Service implements Agents {
       // community changed it too. Otherwise a move finished there, from
       // another device: the community's set counts, this device's
       // differences are dropped, and nothing is written.
-      const writes = pending ? resumeWrites(attention, back, pending.base) : [];
+      const writes = base ? resumeWrites(attention, back, base) : [];
       if (writes.length) {
         await publish(back, writes);
         back = await readSet();
@@ -10147,11 +10174,12 @@ export class AgentsService extends Service implements Agents {
         );
       // Nothing reads a channel its agent is not in (Reading attention,
       // Find), so the move writes this device's objects over whatever an
-      // earlier try or another device left there. It removes nothing: what
-      // only the community holds stays, and the switch keeps it.
-      const writes = stagingWrites(attention, back);
+      // earlier try or another device left there. It removes only what its
+      // own staging wrote: what else only the community holds stays, and the
+      // switch keeps it.
+      const writes = stagingWrites(attention, back, own(saved)?.mine ?? []);
       if (writes.length) {
-        await publish(back, writes);
+        await publish(back, writes, stager);
         back = await readSet();
       }
       // Another writer changed the set meanwhile: nothing switches, and the
@@ -10169,9 +10197,21 @@ export class AgentsService extends Service implements Agents {
           throw new Error(
             "Another Buzz on this device changed its attention; restart Buzz to move it",
           );
+        const heads = headIds(back);
+        const mine = own(current)?.mine;
         return {
           ...current,
-          attentionMove: { channel, base: headIds(back) },
+          attentionMove: {
+            channel,
+            ...(mine ? { mine } : {}),
+            // This device's slugs only: what only the community holds isn't
+            // this device's to remove when the switch finishes.
+            base: Object.fromEntries(
+              Object.keys(attention).flatMap((slug) =>
+                heads[slug] ? [[slug, heads[slug]]] : [],
+              ),
+            ),
+          },
         };
       });
       // Only now, with the set written and read back, may the agent read it

@@ -1518,6 +1518,45 @@ it("writes this device's set into a channel its agent isn't in, removing nothing
   }
 });
 
+it("removes from staging what its own staging wrote and this device removed since, and only that", async () => {
+  const f = await relayAttentionSetup({
+    device: {
+      ...deviceHere(),
+      "interest/x": {
+        slug: "interest/x",
+        value: { type: "interest", instructions: "X." },
+        modifiedAt: 1,
+      },
+    },
+  });
+  await f.seed("interest/theirs", {
+    type: "interest",
+    instructions: "Theirs.",
+  });
+  // The first try writes both, then stops before the agent is in.
+  f.uncertain();
+  await expect(f.service.migrateAttention(bot)).rejects.toThrow(
+    "Buzz couldn't confirm the agent joined its attention channel",
+  );
+  expect(f.roster()).toEqual([viewer]);
+  await f.service.save(bot, { attention: { "interest/x": null } });
+  const before = f.ownerWrites.length;
+  await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
+    migrated: true,
+  });
+  const ops = f.ownerWrites
+    .slice(before)
+    .map((event) => event.tags.find((t) => t[0] === "op")?.[1]);
+  expect(ops).toEqual(["delete"]);
+  const attention = f.service.find(bot)?.attention ?? {};
+  expect(f.service.find(bot)?.attentionStorage).toBe("relay");
+  // Removed here, it doesn't come back; another writer's record stays.
+  expect(Object.keys(attention).sort()).toEqual([
+    "interest/default",
+    "interest/theirs",
+  ]);
+});
+
 it("holds an edit made during the move, then saves it to the community", async () => {
   const f = await relayAttentionSetup({ device: deviceHere() });
   let edit: Promise<unknown> | undefined;
@@ -1884,10 +1923,12 @@ it("keeps attention here until the agent is in its channel, saving where the swi
   expect(f.service.find(bot)?.attentionStorage).toBeUndefined();
   expect(f.roster()).toEqual([viewer]);
   expect(f.ownerWrites).toHaveLength(1);
-  // Saved before the add, with the set it wrote.
+  // Saved before the add, with the set it wrote, and each write's id
+  // before it was sent.
   const saved = JSON.parse(storage.get(`buzz.agent.v1:${bot}`) ?? "{}");
   expect(saved.attentionMove).toEqual({
     channel: expect.any(String),
+    mine: [f.ownerWrites[0]?.id],
     base: { "interest/default": f.ownerWrites[0]?.id },
   });
   // The set is there already: the next try writes nothing and adds it.
@@ -2000,7 +2041,19 @@ it("finishes a switch that stopped after its add, keeping edits made here since"
       "interest/other": interest("interest/other", "Other."),
       "interest/gone": interest("interest/gone", "Gone."),
       "interest/named": interest("interest/named", "Named."),
+      "interest/b": interest("interest/b", "B."),
+      "interest/c": interest("interest/c", "C."),
+      "watch/both": {
+        slug: "watch/both",
+        value: { ...chat["watch/chat"], interest_id: "default" },
+        modifiedAt: 1,
+      },
     },
+  });
+  // Only the community holds it at staging, so it stays through the switch.
+  await f.seed("interest/theirs", {
+    type: "interest",
+    instructions: "Theirs.",
   });
   // The add is confirmed, but the roster Find reads does not show the agent.
   const find = f.session.channels.findLabeled as ReturnType<typeof vi.fn>;
@@ -2025,12 +2078,25 @@ it("finishes a switch that stopped after its add, keeping edits made here since"
     ...chat["watch/chat"],
     interest_id: "named",
   } as AttentionValue);
+  // A watch there this device can't read names an Interest removed here.
+  await f.seed("watch/unread", {
+    ...chat["watch/chat"],
+    interest_id: "c",
+    filter: "not a filter",
+  } as unknown as AttentionValue);
+  // A watch both hold now names, there, an Interest removed here.
+  await f.seed("watch/both", {
+    ...chat["watch/chat"],
+    interest_id: "b",
+  } as AttentionValue);
   await f.service.save(bot, {
     attention: {
       "interest/default": { type: "interest", instructions: "Edited." },
       "interest/other": { type: "interest", instructions: "Edited." },
       "interest/gone": null,
       "interest/named": null,
+      "interest/b": null,
+      "interest/c": null,
     },
   });
   await expect(f.service.migrateAttention(bot)).resolves.toMatchObject({
@@ -2049,6 +2115,13 @@ it("finishes a switch that stopped after its add, keeping edits made here since"
   expect(attention?.["interest/gone"]).toBeUndefined();
   expect(attention?.["interest/named"]).toBeDefined();
   expect(attention?.["watch/named"]).toBeDefined();
+  // The community's changed watch stays, and so does the Interest it names.
+  expect(attention?.["watch/both"]?.value).toMatchObject({ interest_id: "b" });
+  expect(attention?.["interest/b"]).toBeDefined();
+  expect(attention?.["interest/c"]).toBeDefined();
+  expect(f.service.find(bot)?.skipped?.["watch/unread"]).toBeDefined();
+  // What only the community held at staging isn't removed.
+  expect(attention?.["interest/theirs"]).toBeDefined();
 });
 
 it("a repeated move of an agent already moved leaves its channel's roster alone", async () => {

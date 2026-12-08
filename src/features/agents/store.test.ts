@@ -924,7 +924,11 @@ it("keeps where attention is stored", async () => {
 
 it("keeps a stopped move's channel and base, until the attention moves", async () => {
   const storage = memoryStorage();
-  const attentionMove = { channel: "home", base: { "interest/a": "e1" } };
+  const attentionMove = {
+    channel: "home",
+    mine: ["e1"],
+    base: { "interest/a": "e1" },
+  };
   await writeRecord(storage, { ...record, attentionMove });
   expect(readRecords(storage)[pubkey]?.attentionMove).toEqual(attentionMove);
   // A malformed one is no move: nothing it names counts as this device's.

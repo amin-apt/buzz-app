@@ -448,6 +448,8 @@ export type RevisionSender = (event: Revision) => Promise<Sent>;
 export function ownerSender(
   writer: RelayWriter,
   signal: AbortSignal,
+  /** Called with each signed event before it is first sent. */
+  beforeSend?: (event: RelayEvent) => Promise<void>,
 ): RevisionSender {
   const signed = new WeakMap<Revision, RelayEvent>();
   return async (event) => {
@@ -457,6 +459,7 @@ export function ownerSender(
         { ...event, created_at: Math.floor(Date.now() / 1000) },
         signal,
       );
+      await beforeSend?.(sent);
       signed.set(event, sent);
     }
     const delivery = await deliver(writer, sent, signal);
@@ -670,71 +673,93 @@ export type AttentionMigration = Readonly<{
   skipped: readonly string[];
 }>;
 
-/** What writes `attention` into `set`, the set of an attention channel the
- * agent is not in (Turning relay storage on, step 2): each local object the
- * community lacks or holds another value of. It removes nothing: what only
- * the community holds, records it can't read included, stays its owner's,
- * and the switch keeps it. */
+/** What a move writes into a channel its agent isn't in, which nothing reads
+ * (Reading attention, Find): each of this device's objects the community
+ * lacks or holds differently, and a removal of each record only the
+ * community holds whose head this device's own staging wrote (`mine`), so a
+ * removal here since comes through. What another writer or an earlier move
+ * left there, and every record this device skips, stays. */
 export function stagingWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
+  mine: readonly string[],
 ): AttentionEdit[] {
-  const found = compareAttention(attention, set);
-  return ordered(attention, staying(attention, set, []), found.different);
+  const own = new Set(mine);
+  return merged(
+    attention,
+    set,
+    () => true,
+    (slug) => own.has(set.heads[slug]?.id ?? ""),
+  );
 }
 
 /** What finishes this device's switch that stopped after the agent was added
- * to its channel: a three-way merge of `attention` into `set`, from the set
- * this device read back before the add (`base`, each slug's head id). A slug
+ * to its channel: a three-way merge of `attention` into `set`, from the head
+ * of each of this device's slugs read back before the add (`base`). A slug
  * changed or removed here since is written only while the community still
- * holds the head `base` saw; another writer's change since wins. An Interest
- * a watch still names, here or there, stays (NIP-AP Limits). */
+ * holds the head `base` saw; another writer's change since wins, and what
+ * only the community held then stays. */
 export function resumeWrites(
   attention: AgentRecord["attention"],
   set: AttentionSet,
   base: Readonly<Record<string, string>>,
 ): AttentionEdit[] {
-  const found = compareAttention(attention, set);
   const unchanged = (slug: string) => set.heads[slug]?.id === base[slug];
-  const removing = found.extra.filter(unchanged);
+  return merged(attention, set, unchanged, (slug) =>
+    slug in base ? unchanged(slug) : false,
+  );
+}
+
+/** The writes that merge `attention` into `set`: this device's value for
+ * each slug that differs where `writes` allows, and a removal of each slug
+ * only the community holds where `removes` allows, but an Interest that a
+ * watch staying after the move names, readable or skipped (NIP-AP Limits). */
+function merged(
+  attention: AgentRecord["attention"],
+  set: AttentionSet,
+  writes: (slug: string) => boolean,
+  removes: (slug: string) => boolean,
+): AttentionEdit[] {
+  const found = compareAttention(attention, set);
+  const written = found.different.filter(writes);
+  // The set once the writes land: the community's, with this device's value
+  // where it's written, less what's removed.
+  const after = (removed: ReadonlySet<string>) => {
+    const objects: Record<string, AttentionObject> = {};
+    for (const [slug, object] of Object.entries(set.attention))
+      if (!removed.has(slug)) objects[slug] = object;
+    for (const slug of written) {
+      const object = attention[slug];
+      if (object) objects[slug] = object;
+    }
+    return objects;
+  };
+  const removing = new Set(found.extra.filter(removes));
   // Only an Interest can be named, and keeping one names nothing more.
-  const named = namedInterests({
-    ...staying(attention, set, removing),
-    ...attention,
-  });
-  const removals = removing.filter((slug) => !named.has(slug));
-  return ordered(attention, staying(attention, set, removals), [
-    ...found.different.filter(unchanged),
+  const named = namedInterests(after(removing));
+  for (const { value } of Object.values(set.skipped)) {
+    const id = (value as { interest_id?: unknown } | null)?.interest_id;
+    if (typeof id === "string") named.add(`interest/${id}`);
+  }
+  const removals = [...removing].filter((slug) => !named.has(slug));
+  return ordered(attention, after(new Set(removals)), [
+    ...written,
     ...removals,
   ]);
 }
 
-/** The community's objects that stay after a move: those `attention` has no
- * object for, but `removed`. */
-const staying = (
-  attention: AgentRecord["attention"],
-  set: AttentionSet,
-  removed: readonly string[],
-): AgentRecord["attention"] =>
-  Object.fromEntries(
-    Object.entries(set.attention).filter(
-      ([slug]) => !attention[slug] && !removed.includes(slug),
-    ),
-  );
-
 /** The writes for `slugs`, each to its value in `attention` or a removal,
- * after a check that the community stays within its limits with `kept`, the
- * community's objects that stay. */
+ * after a check that `after`, the community's objects once they land, stays
+ * within its limits. */
 function ordered(
   attention: AgentRecord["attention"],
-  kept: AgentRecord["attention"],
+  after: AgentRecord["attention"],
   slugs: readonly string[],
 ): AttentionEdit[] {
   // A writer refuses a change over a limit (NIP-AP Limits): count what the
   // community holds once the move is done, before anything is written.
   const counts = { Interests: 0, watches: 0 };
-  for (const { value } of [...Object.values(attention), ...Object.values(kept)])
-    counts[group(value)]++;
+  for (const { value } of Object.values(after)) counts[group(value)]++;
   for (const [kind, count] of Object.entries(counts))
     if (count > OBJECT_LIMIT)
       throw new AttentionError(

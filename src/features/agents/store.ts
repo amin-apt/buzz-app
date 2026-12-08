@@ -186,15 +186,18 @@ export type AgentRecord = Readonly<{
   /** Where its attention is stored: absent for this record, "relay" for its
    * attention channel, whose set `attention` and `skipped` then mirror. */
   attentionStorage?: "relay";
-  /** This device's switch to an attention channel, saved before it adds the
-   * agent there and cleared when it switches: the channel, and the head of
-   * each slug in the set it read back then (`base`). A switch that stops
-   * after the add finishes from it, keeping edits made here since. */
+  /** This device's move to an attention channel, cleared when it switches:
+   * the channel, the id of each record its staging signed (`mine`, saved
+   * before each is sent), and, saved before it adds the agent there, the
+   * head of each of this device's slugs it read back then (`base`). A
+   * switch that stops after the add finishes from `base`, keeping edits
+   * made here since; a try before the add removes only `mine`. */
   attentionMove?: AttentionMove;
 }>;
 export type AttentionMove = Readonly<{
   channel: string;
-  base: Readonly<Record<string, string>>;
+  mine?: readonly string[];
+  base?: Readonly<Record<string, string>>;
 }>;
 type Stored = { version: 1; agents: Record<string, AgentRecord> };
 
@@ -441,10 +444,14 @@ const isAttentionMove = (value: unknown): value is AttentionMove => {
     !!move &&
     typeof move === "object" &&
     typeof move.channel === "string" &&
-    !!move.base &&
-    typeof move.base === "object" &&
-    !Array.isArray(move.base) &&
-    Object.values(move.base).every((head) => typeof head === "string")
+    (move.mine === undefined ||
+      (Array.isArray(move.mine) &&
+        move.mine.every((id) => typeof id === "string"))) &&
+    (move.base === undefined ||
+      (!!move.base &&
+        typeof move.base === "object" &&
+        !Array.isArray(move.base) &&
+        Object.values(move.base).every((head) => typeof head === "string")))
   );
 };
 
