@@ -2456,10 +2456,34 @@ async fn a_check_that_cannot_finish_a_day_after_the_last_one_is_listed_again() {
     }
 }
 
-/// A copy left open while its checks keep failing for the same reason lists
-/// them again a day after it last did, as a restarted copy would.
+/// A copy whose check can't finish lists it again after another copy
+/// signed out and back in, though less than a day after its last entry:
+/// the sign-out the other copy saved ended that run.
 #[tokio::test]
-async fn an_open_copy_lists_a_check_that_still_cannot_finish_a_day_later() {
+async fn a_check_that_cannot_finish_after_another_copy_signed_out_is_listed_again() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().join("account.signed-out");
+    let store = Arc::new(Memory::default());
+    let [(open, _), (other, _)] = two_copies(&store, UNREACHABLE, &marker, &record());
+    let failure = Some("network-timeout");
+    open.note_ending(&mut open.state(), endings::Reason::NotConfirmed, failure);
+    assert!(other.sign_out(None).await.status == Status::SignedOut);
+    *store.raw.lock().unwrap() = Some(record().raw.clone());
+    open.note_ending(&mut open.state(), endings::Reason::NotConfirmed, failure);
+    let listed = [
+        endings::Reason::NotConfirmed,
+        endings::Reason::SignedOut,
+        endings::Reason::NotConfirmed,
+    ];
+    assert_eq!(saved_reasons(&marker), listed);
+    assert_eq!(shown_reasons(&open), listed);
+}
+
+/// A copy whose checks keep failing lists one again a day after the saved
+/// entry, and the next one joins it; a check less than a day after a run
+/// saved earlier joins that run.
+#[tokio::test]
+async fn a_copy_lists_a_check_that_still_cannot_finish_a_day_after_the_saved_entry() {
     let root = tempfile::tempdir().unwrap();
     let marker = root.path().join("account.signed-out");
     let path = marker.with_extension("endings");
@@ -2474,14 +2498,13 @@ async fn an_open_copy_lists_a_check_that_still_cannot_finish_a_day_later() {
     );
     let owner = marked(Arc::new(Memory::default()), UNREACHABLE.into(), &marker);
     let mut state = owner.state();
-    state.unconfirmed = Some((failure, day_ago));
     for _ in 0..2 {
         owner.note_ending(&mut state, endings::Reason::NotConfirmed, failure);
     }
     drop(state);
     assert_eq!(saved_reasons(&marker), [endings::Reason::NotConfirmed; 2]);
-    // A copy whose check joins a run saved earlier (by another copy, or
-    // before a restart) counts the day from that entry, not its own check.
+    // A check less than a day after a run saved earlier (by another copy,
+    // or before a restart) joins it: the day counts from that entry.
     let other = tempfile::tempdir().unwrap();
     let marker = other.path().join("account.signed-out");
     let earlier = protocol::now().unwrap() - endings::RUN + 60 * 60;
@@ -2493,15 +2516,7 @@ async fn an_open_copy_lists_a_check_that_still_cannot_finish_a_day_later() {
         failure,
     );
     let joined = marked(Arc::new(Memory::default()), UNREACHABLE.into(), &marker);
-    let mut state = joined.state();
-    joined.note_ending(&mut state, endings::Reason::NotConfirmed, failure);
-    assert_eq!(state.unconfirmed, Some((failure, earlier)));
-    // Another ending ends the run.
-    joined.note_ending(&mut state, endings::Reason::Expired, None);
-    assert_eq!(state.unconfirmed, None);
-    drop(state);
-    assert_eq!(
-        saved_reasons(&marker),
-        [endings::Reason::NotConfirmed, endings::Reason::Expired]
-    );
+    joined.note_ending(&mut joined.state(), endings::Reason::NotConfirmed, failure);
+    assert_eq!(saved_reasons(&marker), [endings::Reason::NotConfirmed]);
+    assert_eq!(shown_reasons(&joined), [endings::Reason::NotConfirmed]);
 }

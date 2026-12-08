@@ -239,9 +239,6 @@ struct State {
     /// is, so a restore checked before another copy's sign-out cannot erase
     /// that sign-out. Expiry, refusals and close never set it.
     force_login: bool,
-    /// The failure the latest `NotConfirmed` ending noted, and when, until
-    /// the saved sign-in is restored or another ending is noted.
-    unconfirmed: Option<(Option<&'static str>, i64)>,
 }
 impl State {
     /// What a sign-in asks of the identity provider: the caller's `start`,
@@ -443,7 +440,6 @@ impl FederatedIdentity {
                 renewal: None,
                 account: None,
                 force_login,
-                unconfirmed: None,
             }),
             operation: AsyncMutex::new(()),
             changes,
@@ -613,31 +609,20 @@ impl FederatedIdentity {
     }
     /// Notes why the sign-in ended, in the state lock so this copy's
     /// entries keep their order. The caller publishes. Codes and a time
-    /// only. A saved sign-in that still can't be checked, for the same
-    /// reason, is noted once a day until it is restored or ends. What is saved,
-    /// and shown, is one entry for a run of checks that can't finish, across
-    /// copies, restarts and restores, until another ending is saved or a day
-    /// has passed since that entry (`endings::save`).
+    /// only. What is saved, and shown, is one entry for a run of checks that
+    /// can't finish, across copies, restarts and restores, until another
+    /// ending is saved or a day has passed since that entry. The saved list
+    /// decides (`endings::save`), so another copy's sign-out ends the run
+    /// for this copy too; only a list that can't be saved is decided here.
     fn note_ending(
         &self,
         state: &mut State,
         reason: endings::Reason,
         failure: Option<&'static str>,
     ) {
-        let unconfirmed = (reason == endings::Reason::NotConfirmed).then_some(failure);
-        if unconfirmed.is_none() {
-            state.unconfirmed = None;
-        }
         let Ok(at) = now() else {
             return;
         };
-        let noted = state
-            .unconfirmed
-            .filter(|&(_, since)| endings::same_run(since, at))
-            .map(|(failure, _)| failure);
-        if unconfirmed.is_some() && noted == unconfirmed {
-            return;
-        }
         endings::push(
             &mut state.snapshot.endings,
             self.0.endings.as_deref(),
@@ -645,11 +630,6 @@ impl FederatedIdentity {
             reason,
             failure,
         );
-        // From the run's saved entry, which may be older than this check
-        // (another copy's, or from before a restart), so a later day is
-        // noted when the saved list would take it.
-        let since = endings::run_start(&state.snapshot.endings).unwrap_or(at);
-        state.unconfirmed = unconfirmed.map(|failure| (failure, since));
     }
     /// Records the clock offset the latest refusal's response suggested, or
     /// clears it after an answer that suggested none.
@@ -717,7 +697,6 @@ impl FederatedIdentity {
     /// Make `session` current and watch for its expiry. The caller publishes
     /// and settles `State::force_login`.
     fn install_session(&self, state: &mut State, session: Arc<Session>) {
-        state.unconfirmed = None;
         state.snapshot.status = Status::SignedIn;
         state.snapshot.revision = session.record.revision.clone();
         state.snapshot.email = session.record.email.clone();

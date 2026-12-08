@@ -115,7 +115,8 @@ fn known(entries: &[serde_json::Value]) -> Vec<Ending> {
 /// When the list can't be saved, the entry is still added to `endings`,
 /// and kept while the list is read again (`with_unsaved`), until the next
 /// save that succeeds sets `endings` to the saved list, which doesn't hold
-/// it.
+/// it. A check that couldn't finish joins a run as `save` would join it,
+/// in the saved list or, unsaved, in `endings`.
 pub(super) fn push(
     endings: &mut Vec<Ending>,
     path: Option<&Path>,
@@ -135,6 +136,9 @@ pub(super) fn push(
     match saved {
         Some(Ok(saved)) => *endings = saved,
         failed => {
+            if still_unconfirmed(endings.last(), &ending) {
+                return;
+            }
             if failed.is_some() {
                 eprintln!("Buzz could not save why the sign-in ended");
             }
@@ -163,7 +167,10 @@ fn save(path: &Path, ending: Ending) -> std::io::Result<Vec<Ending>> {
         .open(path.with_extension("endings-lock"))?;
     lock.lock()?;
     let mut entries = read(path)?;
-    if ending.reason == Reason::NotConfirmed && still_unconfirmed(&entries, &ending) {
+    let newest = entries
+        .last()
+        .and_then(|entry| serde_json::from_value::<Ending>(entry.clone()).ok());
+    if still_unconfirmed(newest.as_ref(), &ending) {
         return Ok(known(&entries));
     }
     entries.push(serde_json::to_value(ending).map_err(std::io::Error::other)?);
@@ -177,24 +184,14 @@ fn save(path: &Path, ending: Ending) -> std::io::Result<Vec<Ending>> {
     Ok(known(&entries))
 }
 
-/// Whether the newest saved entry is a check that couldn't finish, saved
-/// less than a day before `next` (`RUN`).
-fn still_unconfirmed(entries: &[serde_json::Value], next: &Ending) -> bool {
-    entries
-        .last()
-        .and_then(|entry| serde_json::from_value::<Ending>(entry.clone()).ok())
-        .filter(|newest| newest.reason == Reason::NotConfirmed)
-        .and_then(|newest| Some(same_run(seconds(&newest)?, seconds(next)?)))
-        .unwrap_or(false)
-}
-
-/// When the run of checks that can't finish at the end of `endings` was
-/// saved: its newest entry's time, when that entry is one.
-pub(super) fn run_start(endings: &[Ending]) -> Option<i64> {
-    endings
-        .last()
-        .filter(|newest| newest.reason == Reason::NotConfirmed)
-        .and_then(seconds)
+/// Whether `next` is a check that couldn't finish and `newest`, the last
+/// entry listed, is one listed less than a day before it (`RUN`).
+fn still_unconfirmed(newest: Option<&Ending>, next: &Ending) -> bool {
+    next.reason == Reason::NotConfirmed
+        && newest
+            .filter(|newest| newest.reason == Reason::NotConfirmed)
+            .and_then(|newest| Some(same_run(seconds(newest)?, seconds(next)?)))
+            .unwrap_or(false)
 }
 
 fn seconds(ending: &Ending) -> Option<i64> {
@@ -343,6 +340,45 @@ mod tests {
         // So is one dated before it, after the clock was set back.
         unconfirmed(&mut restarted, 8, "clock-unavailable");
         assert_eq!(load(Some(&path)).len(), 5);
+    }
+
+    /// Without a list, or when it can't be saved, a run of checks that
+    /// can't finish is still one entry in this copy until another ending,
+    /// or a day after it.
+    #[test]
+    fn an_unsaved_run_of_checks_that_cannot_finish_is_one_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-folder");
+        std::fs::write(&file, b"").unwrap();
+        let unsaved = file.join("account.endings");
+        for path in [None, Some(unsaved.as_path())] {
+            let mut endings = Vec::new();
+            let unconfirmed = |endings: &mut Vec<Ending>, at| {
+                push(
+                    endings,
+                    path,
+                    at,
+                    Reason::NotConfirmed,
+                    Some("network-timeout"),
+                );
+            };
+            unconfirmed(&mut endings, 1);
+            unconfirmed(&mut endings, 2);
+            push(&mut endings, path, 3, Reason::Expired, None);
+            unconfirmed(&mut endings, 4);
+            unconfirmed(&mut endings, 4 + RUN);
+            let reasons: Vec<_> = endings.iter().map(|e| e.reason).collect();
+            assert_eq!(
+                reasons,
+                [
+                    Reason::NotConfirmed,
+                    Reason::Expired,
+                    Reason::NotConfirmed,
+                    Reason::NotConfirmed
+                ],
+                "{path:?}"
+            );
+        }
     }
 
     #[test]
