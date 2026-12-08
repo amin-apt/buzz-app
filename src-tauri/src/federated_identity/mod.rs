@@ -153,7 +153,7 @@ impl SessionAuthorization {
     pub(crate) fn bearer_token(&self) -> Option<&str> {
         self.key.is_none().then(|| self.token.as_str())
     }
-    pub(crate) fn authorize(
+    pub(crate) async fn authorize(
         &self,
         request: reqwest::RequestBuilder,
         method: &str,
@@ -170,21 +170,25 @@ impl SessionAuthorization {
                 )
                 .header(
                     "DPoP",
-                    sensitive_header(&key.proof(method, target, Some(&self.token))?)?,
+                    sensitive_header(&key.sign(method, target, Some(&self.token)).await?)?,
                 )),
             None => Ok(request.bearer_auth(self.token.as_str())),
         }
     }
-    /// The signed request that ends this session. Signing and building the
-    /// client can touch the Keychain, so callers run this off the async workers.
-    fn logout_request(&self) -> Option<reqwest::RequestBuilder> {
+    /// The signed request that ends this session. Building the client and
+    /// signing can touch the Keychain, so both run on the blocking pool.
+    async fn logout_request(&self) -> Option<reqwest::RequestBuilder> {
         let target = url::Url::parse(&format!(
             "{}{}v1/auth/logout",
             self.config.identity_origin, self.config.api_base_path
         ))
         .ok()?;
-        let client = protocol::client().ok()?;
+        let client = tokio::task::spawn_blocking(protocol::client)
+            .await
+            .ok()?
+            .ok()?;
         self.authorize(client.post(target.clone()), "POST", &target)
+            .await
             .ok()
     }
     fn check_target(&self, target: &url::Url) -> Result<(), &'static str> {
@@ -199,7 +203,7 @@ impl SessionAuthorization {
         }
         Ok(())
     }
-    fn owner_proof(
+    async fn owner_proof(
         &self,
         request: reqwest::RequestBuilder,
         target: &url::Url,
@@ -210,7 +214,7 @@ impl SessionAuthorization {
         match &self.key {
             Some(key) => Ok(request.header(
                 "DPoP",
-                sensitive_header(&key.proof("POST", target, Some(&self.token))?)?,
+                sensitive_header(&key.sign("POST", target, Some(&self.token)).await?)?,
             )),
             None => Ok(request),
         }
@@ -255,12 +259,7 @@ impl Drop for UnsavedBoundSession {
 /// release run on the blocking pool.
 fn revoke_detached(auth: SessionAuthorization) {
     tauri::async_runtime::spawn(async move {
-        let signing = auth.clone();
-        let request = tokio::task::spawn_blocking(move || signing.logout_request())
-            .await
-            .ok()
-            .flatten();
-        if let Some(request) = request {
+        if let Some(request) = auth.logout_request().await {
             let _ = request.send().await;
         }
         let _ = tokio::task::spawn_blocking(move || drop(auth)).await;
@@ -331,7 +330,7 @@ impl RecoveryLogin {
                 .header("Content-Type", "application/json")
                 .header(
                     "DPoP",
-                    sensitive_header(&self.key.proof("POST", &target, None)?)?,
+                    sensitive_header(&self.key.sign("POST", &target, None).await?)?,
                 )
                 .body(body.as_str().to_owned()))
         })
@@ -949,7 +948,10 @@ impl FederatedIdentity {
             state.snapshot.revision.clone(),
         ))
     }
-    pub(crate) fn recovery_login(&self, root: &str) -> Result<Option<RecoveryLogin>, &'static str> {
+    pub(crate) async fn recovery_login(
+        &self,
+        root: &str,
+    ) -> Result<Option<RecoveryLogin>, &'static str> {
         let Some(config) = self.config() else {
             return Ok(None);
         };
@@ -961,7 +963,7 @@ impl FederatedIdentity {
         }
         Ok(Some(RecoveryLogin {
             config: config.clone(),
-            key: Arc::new(dpop::DeviceKey::create(mode)?),
+            key: Arc::new(dpop::DeviceKey::create_async(mode).await?),
         }))
     }
     /// Secure-store account for an agent grant in this profile and deployment.
@@ -1152,6 +1154,7 @@ impl FederatedIdentity {
         let endpoint = config.endpoint("/v1/session");
         let result: Checked = protocol::json_signed(|| async {
             auth.authorize(client.get(endpoint.clone()), "GET", &endpoint)
+                .await
                 .map_err(Failure::from)
         })
         .await?;
@@ -1317,7 +1320,9 @@ impl FederatedIdentity {
                 self.config().and_then(|config| config.dpop),
             ) {
                 (Some(handle), Some(mode)) => Some(Arc::new(
-                    dpop::DeviceKey::load(handle, mode).map_err(Failure::from)?,
+                    dpop::DeviceKey::load_async(handle.clone(), mode)
+                        .await
+                        .map_err(Failure::from)?,
                 )),
                 (None, None) => None,
                 _ => return Err("device-key-unavailable".into()),
@@ -1575,11 +1580,13 @@ impl FederatedIdentity {
         getrandom::fill(bytes.as_mut()).map_err(|_| "random-unavailable")?;
         let secret = Zeroizing::new(URL_SAFE_NO_PAD.encode(bytes.as_ref()));
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()));
-        let key = config
-            .dpop
-            .map(dpop::DeviceKey::create)
-            .transpose()?
-            .map(Arc::new);
+        let key = match config.dpop {
+            Some(mode) => tokio::select! {
+                _ = cancel.cancelled() => return Err("sign-in-canceled".into()),
+                key = dpop::DeviceKey::create_async(mode) => Some(Arc::new(key?)),
+            },
+            None => None,
+        };
         let mut login = login_start(config, &challenge, start);
         if let Some(key) = &key {
             login
@@ -1723,7 +1730,7 @@ impl FederatedIdentity {
                 let endpoint = config.endpoint("/v1/login/exchange");
                 let request = client.post(endpoint.clone()).header("Content-Type", "application/json").body(body.as_str().to_owned());
                 Ok(match &key {
-                    Some(key) => request.header("DPoP", sensitive_header(&key.proof("POST", &endpoint, None)?)?),
+                    Some(key) => request.header("DPoP", sensitive_header(&key.sign("POST", &endpoint, None).await?)?),
                     None => request,
                 })
             }) => result?,
@@ -1853,7 +1860,7 @@ impl FederatedIdentity {
         let retired_session = retired_session
             .filter(|old| old.key.is_some() && old.record.device_key != session.record.device_key);
         if let Some(retired) = &retired_session {
-            self.revoke(retired);
+            self.revoke(retired).await;
         }
         if let Some(replaced) = replacing {
             // Retire a credential-mode/key migration, including a record restore could not install.
@@ -1866,7 +1873,7 @@ impl FederatedIdentity {
                         .is_some_and(|retired| retired.record.revision == old.revision)
             });
             if changed {
-                self.revoke_record(replaced);
+                self.revoke_record(replaced).await;
             }
         }
         Ok(())
@@ -1970,37 +1977,42 @@ impl FederatedIdentity {
         let _operation = self.0.operation.lock().await;
         let result = if let Some(session) = session {
             // Construct the signed revocation before retiring the unreferenced key.
-            self.revoke(&session);
+            self.revoke(&session).await;
             self.remove_retired(session.clone(), &revision).await;
             Ok(())
         } else {
             // Also retries an incomplete deletion or sign-out during restore.
-            self.storage(|store| {
-                let raw = store.read()?;
-                if let Some(raw) = &raw {
-                    // Reads only the revision, so sign-out also clears a record
-                    // from a newer build (another version or more fields), which
-                    // restore refuses as corrupt.
-                    #[derive(Deserialize)]
-                    struct Slot {
-                        revision: String,
+            let stored = self
+                .storage(|store| {
+                    let raw = store.read()?;
+                    if let Some(raw) = &raw {
+                        // Reads only the revision, so sign-out also clears a record
+                        // from a newer build (another version or more fields), which
+                        // restore refuses as corrupt.
+                        #[derive(Deserialize)]
+                        struct Slot {
+                            revision: String,
+                        }
+                        let slot: Slot =
+                            serde_json::from_slice(raw).map_err(|_| "storage-corrupt")?;
+                        // Replaced or removed since the read: by another copy,
+                        // whose record stays, or by a removal still pending.
+                        match store.remove(raw, &slot.revision) {
+                            Err("session-changed") => {}
+                            removed => removed?,
+                        }
                     }
-                    let slot: Slot = serde_json::from_slice(raw).map_err(|_| "storage-corrupt")?;
-                    // Replaced or removed since the read: by another copy,
-                    // whose record stays, or by a removal still pending.
-                    match store.remove(raw, &slot.revision) {
-                        Err("session-changed") => {}
-                        removed => removed?,
-                    }
+                    Ok(raw)
+                })
+                .await;
+            match stored {
+                Ok(Some(raw)) => {
+                    self.revoke_record(raw).await;
+                    Ok(())
                 }
-                Ok(raw)
-            })
-            .await
-            .map(|raw| {
-                if let Some(raw) = raw {
-                    self.revoke_record(raw);
-                }
-            })
+                Ok(None) => Ok(()),
+                Err(failure) => Err(failure),
+            }
         };
         if let Err(failure) = result {
             self.cleanup_failed(&revision, failure.code);
@@ -2008,7 +2020,7 @@ impl FederatedIdentity {
         self.snapshot()
     }
     /// Retire a replaced or signed-out stored credential even when restore refused its mode.
-    fn revoke_record(&self, raw: Zeroizing<Vec<u8>>) {
+    async fn revoke_record(&self, raw: Zeroizing<Vec<u8>>) {
         let Ok(record) = serde_json::from_slice::<Record>(&raw) else {
             return;
         };
@@ -2016,10 +2028,12 @@ impl FederatedIdentity {
             return;
         }
         let key = match (&record.device_key, record.dpop_mode) {
-            (Some(handle), Some(mode)) => match dpop::DeviceKey::load(handle, mode) {
-                Ok(key) => Some(Arc::new(key)),
-                Err(_) => return, // Remote revocation is best effort if the old key is unavailable.
-            },
+            (Some(handle), Some(mode)) => {
+                match dpop::DeviceKey::load_async(handle.clone(), mode).await {
+                    Ok(key) => Some(Arc::new(key)),
+                    Err(_) => return, // Remote revocation is best effort if the old key is unavailable.
+                }
+            }
             (None, None) if record.version == 1 => None,
             _ => return,
         };
@@ -2028,13 +2042,14 @@ impl FederatedIdentity {
             raw,
             key,
             issued_at: 0,
-        });
+        })
+        .await;
     }
     /// Ask the server to end a signed-out session, so no copy of its token
     /// still works. Best effort: one detached attempt whose result is ignored,
     /// so sign-out never waits for it and works offline. Kgoose takes the
     /// session only in this header and answers with a redirect, not followed.
-    fn revoke(&self, session: &Session) {
+    async fn revoke(&self, session: &Session) {
         let Some(config) = &self.0.config else { return };
         let Ok(client) = protocol::client() else {
             return;
@@ -2048,6 +2063,7 @@ impl FederatedIdentity {
         let auth = SessionAuthorization::new(&session.record, session.key.clone(), config);
         let request = if session.key.is_some() {
             auth.authorize(client.post(endpoint.clone()), "POST", &endpoint)
+                .await
         } else {
             Ok(client.post(endpoint).header(
                 "X-BB-Session-Credential",

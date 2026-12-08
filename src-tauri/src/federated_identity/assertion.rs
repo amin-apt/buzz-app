@@ -910,7 +910,8 @@ impl FederatedIdentity {
                 return Err("session-changed".into());
             }
             Ok(auth
-                .authorize(client.post(endpoint.clone()), "POST", endpoint)?
+                .authorize(client.post(endpoint.clone()), "POST", endpoint)
+                .await?
                 .header("Nostr-Authorization", proof)
                 .header("Content-Type", "application/json")
                 .body(body.clone()))

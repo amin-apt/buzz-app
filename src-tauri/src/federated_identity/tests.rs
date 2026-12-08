@@ -2184,7 +2184,7 @@ async fn removing_an_old_record_keeps_a_referenced_key_and_removing_the_last_rec
 async fn recovery_lease_revokes_its_temporary_session_after_the_last_request_owner_drops() {
     let (base, seen) = adapter(vec![serde_json::json!({"token_type":"DPoP","session_token":"v".repeat(43),"expires_at":"2099-01-01T00:00:00Z"}), serde_json::json!({})]).await;
     let owner = bound_host(Arc::new(Memory::default()), base.clone());
-    let login = owner.recovery_login(&base).unwrap().unwrap();
+    let login = owner.recovery_login(&base).await.unwrap().unwrap();
     let handle = login.key.handle().to_owned();
     let auth = login.exchange("code", "secret").await.unwrap();
     let active_request = auth.clone();

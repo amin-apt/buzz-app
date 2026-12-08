@@ -4,7 +4,7 @@
 
 #![deny(unsafe_code)]
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::header::{HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
@@ -115,13 +115,19 @@ pub enum Error {
     BodyTooLarge(usize),
 }
 
-/// A native session's client for the three backup endpoints.
+/// Authorizes one request attempt. Async, so a host can sign off its async
+/// workers and a dropped call stops waiting.
 pub type Authorizer = Arc<
-    dyn Fn(reqwest::RequestBuilder, &str, &Url) -> Result<reqwest::RequestBuilder, Error>
+    dyn Fn(
+            reqwest::RequestBuilder,
+            &'static str,
+            Url,
+        ) -> Pin<Box<dyn Future<Output = Result<reqwest::RequestBuilder, Error>> + Send>>
         + Send
         + Sync,
 >;
 
+/// A native session's client for the three backup endpoints.
 pub struct Client {
     http: reqwest::Client,
     base_url: Url,
@@ -255,7 +261,7 @@ impl Client {
             .header(CONTENT_TYPE, "application/json")
             .body(body.to_vec());
         let request = match &self.authorizer {
-            Some(authorize) => authorize(request, "POST", &url)?,
+            Some(authorize) => authorize(request, "POST", url.clone()).await?,
             None => request.header(&self.header, &self.credential),
         };
         let mut response = request.send().await.map_err(|_| Error::Transport)?;

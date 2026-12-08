@@ -541,14 +541,14 @@ async fn each_attempt_gets_native_authorization_and_freshness_or_proof_denial_pr
     };
     let count = Arc::new(AtomicUsize::new(0));
     let next = count.clone();
-    let authorize = Arc::new(
-        move |request: reqwest::RequestBuilder, method: &str, target: &url::Url| {
+    let authorize: buzz_nsec_backup::Authorizer = Arc::new(
+        move |request: reqwest::RequestBuilder, method: &'static str, target: url::Url| {
             assert_eq!(method, "POST");
             assert!(target.path().ends_with("/nsec-backups/recovery"));
             let attempt = next.fetch_add(1, Ordering::SeqCst);
-            Ok(request
+            Box::pin(std::future::ready(Ok(request
                 .header("Authorization", "DPoP fixture-bound-token")
-                .header("DPoP", format!("proof-{attempt}")))
+                .header("DPoP", format!("proof-{attempt}")))))
         },
     );
     let (client, seen) = server_authorized(

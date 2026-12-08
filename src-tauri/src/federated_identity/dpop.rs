@@ -5,6 +5,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 #[cfg(target_os = "macos")]
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use zeroize::Zeroizing;
 
 // The legacy macOS Keychain can return errSecItemNotFound from overlapping
 // SecKeyCreateRandomKey calls. Serialize creation in the host, including real sign-ins.
@@ -31,6 +33,35 @@ impl DeviceKey {
     }
     pub(super) fn retain(&self) {
         self.retained.store(true, Ordering::Release);
+    }
+
+    // Creating, loading and signing wait on `securityd`, and on an access
+    // prompt for a software key in the file keychain. The async forms run them
+    // on the blocking pool so a deadline or a cancel still ends the caller's
+    // wait, and so they never stall an async worker.
+    pub(super) async fn create_async(mode: DpopMode) -> Result<Self, &'static str> {
+        tokio::task::spawn_blocking(move || Self::create(mode))
+            .await
+            .map_err(|_| "device-key-unavailable")?
+    }
+    pub(super) async fn load_async(handle: String, mode: DpopMode) -> Result<Self, &'static str> {
+        tokio::task::spawn_blocking(move || Self::load(&handle, mode))
+            .await
+            .map_err(|_| "device-key-temporarily-unavailable")?
+    }
+    pub(super) async fn sign(
+        self: &Arc<Self>,
+        method: &str,
+        target: &url::Url,
+        token: Option<&str>,
+    ) -> Result<String, &'static str> {
+        let (key, method, target) = (self.clone(), method.to_owned(), target.clone());
+        let token = token.map(|token| Zeroizing::new(token.to_owned()));
+        tokio::task::spawn_blocking(move || {
+            key.proof(&method, &target, token.as_ref().map(|token| token.as_str()))
+        })
+        .await
+        .map_err(|_| "device-key-signing-unavailable")?
     }
 
     #[cfg(target_os = "macos")]
@@ -346,6 +377,26 @@ mod tests {
             key.retire().unwrap();
             assert!(DeviceKey::load(key.handle(), DpopMode::Software).is_err());
         }
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn create_load_and_sign_run_on_the_blocking_pool() {
+        let key = Arc::new(
+            DeviceKey::create_async(DpopMode::Software)
+                .await
+                .expect("software key"),
+        );
+        key.retain();
+        let target = url::Url::parse("https://issuer.example/prefix/v1/session").unwrap();
+        let proof = key.sign("GET", &target, Some("test-token")).await.unwrap();
+        assert_eq!(proof.split('.').count(), 3);
+        let restored = Arc::new(
+            DeviceKey::load_async(key.handle().to_owned(), DpopMode::Software)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(restored.thumbprint(), key.thumbprint());
+        assert!(restored.sign("GET", &target, None).await.is_ok());
+        restored.retire().unwrap();
     }
     #[test]
     fn software_key_persists_and_signs_distinct_bound_proofs_then_retires() {

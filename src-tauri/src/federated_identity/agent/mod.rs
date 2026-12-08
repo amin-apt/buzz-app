@@ -1161,14 +1161,16 @@ impl AgentTokens {
         }
         let request = protocol::json_signed::<Enrolled, _>(|| async {
             let proof = proof().map_err(|_| Failure::from("invalid-proof"))?;
-            Ok(auth.owner_proof(
-                client
-                    .post(endpoint.clone())
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .body(form.as_bytes().to_vec())
-                    .header("Nostr-Authorization", proof),
-                &endpoint,
-            )?)
+            Ok(auth
+                .owner_proof(
+                    client
+                        .post(endpoint.clone())
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .body(form.as_bytes().to_vec())
+                        .header("Nostr-Authorization", proof),
+                    &endpoint,
+                )
+                .await?)
         });
         let enrolled = tokio::select! {
             () = cancel.cancelled() => return Err(CHANGED.into()),

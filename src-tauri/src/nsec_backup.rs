@@ -816,10 +816,11 @@ impl NsecBackupHost {
         let bound = self
             .federated
             .as_ref()
-            .map(|fi| fi.recovery_login(&config.service_url))
-            .transpose()
-            .map_err(|_| RETRY)?
-            .flatten();
+            .map(|fi| fi.recovery_login(&config.service_url));
+        let bound = match bound {
+            Some(bound) => bound.await.map_err(|_| RETRY)?,
+            None => None,
+        };
         let mut login =
             url::Url::parse(&format!("{}/v1/auth/login", config.service_url)).map_err(|_| RETRY)?;
         login
@@ -1224,8 +1225,12 @@ fn backup_client(
     Client::authorized(
         root,
         Arc::new(move |request, method, url| {
-            auth.authorize(request, method, url)
-                .map_err(|_| buzz_nsec_backup::Error::InvalidProof)
+            let auth = auth.clone();
+            Box::pin(async move {
+                auth.authorize(request, method, &url)
+                    .await
+                    .map_err(|_| buzz_nsec_backup::Error::InvalidProof)
+            })
         }),
     )
 }
@@ -1332,6 +1337,7 @@ impl Api {
         let request = match &self.authorization {
             Some(auth) => auth
                 .authorize(request, if post { "POST" } else { "GET" }, &url)
+                .await
                 .map_err(|_| RETRY)?,
             None => request.header(&self.header, &self.credential),
         };

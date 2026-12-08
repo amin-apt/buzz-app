@@ -235,7 +235,8 @@ async fn forward_bound(
         native = native.header(name, value);
     }
     let signed = auth
-        .authorize(native, method.as_str(), &destination)?
+        .authorize(native, method.as_str(), &destination)
+        .await?
         .build()
         .map_err(|_| "Invalid API request")?;
     crate::host_request::send_request(
